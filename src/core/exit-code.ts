@@ -6,7 +6,7 @@ export const ExitCode = {
   Ok: 0,
   /** At least one evaluation failed. */
   EvalFailed: 1,
-  /** At least one infrastructure error (trial `other` or suite error); wins over evaluation failures. */
+  /** At least one infrastructure error (trial `other` or suite error), or an interrupted run; wins over evaluation failures. */
   InfraError: 2,
   /** The run stopped on the agent's quota (exhausted, or past the stop ratio): wait for the reset; wins over 1 and 2. */
   QuotaExhausted: 3,
@@ -17,7 +17,11 @@ export const ExitCode = {
 export type ExitCode = (typeof ExitCode)[keyof typeof ExitCode]
 
 /** The exit code of a run stopped before the end of its matrix, by cause. */
-const STOP_EXIT_CODES: Record<RunStop["cause"], ExitCode> = { quota: ExitCode.QuotaExhausted, budget: ExitCode.BudgetReached }
+const STOP_EXIT_CODES: Record<RunStop["cause"], ExitCode> = {
+  quota: ExitCode.QuotaExhausted,
+  budget: ExitCode.BudgetReached,
+  interrupted: ExitCode.InfraError,
+}
 
 /**
  * Derives the process exit code from a run.

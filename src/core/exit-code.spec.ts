@@ -18,7 +18,8 @@ describe("exitCodeFor", () => {
   it.each([
     ["quota", 3],
     ["budget", 4],
+    ["interrupted", 2],
   ] as const)("returns the code of a run stopped on its %s, whatever its trials", (cause, expected) => {
-    expect(exitCodeFor({ trials: (["failed", "other", "skipped"] as const).map(trial), stopped: { cause } })).toBe(expected)
+    expect(exitCodeFor({ trials: (["failed", "skipped"] as const).map(trial), stopped: { cause } })).toBe(expected)
   })
 })

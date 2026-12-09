@@ -18,7 +18,7 @@ function run(trials: readonly TrialResult[], stopped?: RunResult["stopped"]): Ru
     suite: "s",
     start: 0,
     stop: 10,
-    plannedTrials: trials.length,
+    planned: trials.map(({ caseId, variant, trial }) => ({ caseId, variant, trial })),
     environment,
     trials,
     suiteErrors: [],
@@ -47,6 +47,7 @@ describe("ConsoleReporter", () => {
       "Quota: five_hour 50% (resets at 2026-12-09T11:50:00.000Z)",
       "PASS  c [v] #2 (2ms)",
       "2 trials: 2 passed, 0 failed, 0 other, 0 skipped",
+      "Cases: 1 complete",
       "Quota at the end: five_hour 92% (resets at 2026-12-09T11:50:00.000Z), seven_day 31%",
       "Run stopped: quota of window five_hour at 92%, past the 90% stop",
     ])

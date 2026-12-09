@@ -1,3 +1,4 @@
+import type { PlannedTrial } from "../ports/run.ts"
 import type { SuiteDefinition } from "./model.ts"
 import type { TrialPlan } from "./lifecycle.ts"
 
@@ -32,6 +33,14 @@ export function buildMatrix(suite: SuiteDefinition, options: MatrixOptions): Tri
     ),
   )
 }
+
+/**
+ * A cell of the matrix as reporters know it.
+ *
+ * @example
+ * buildMatrix(definition, { repeat: 1 }).flat().map(plannedTrial) // [{ caseId: "a", variant: "baseline", trial: 1 }, ...]
+ */
+export const plannedTrial = (plan: TrialPlan): PlannedTrial => ({ caseId: plan.testCase.id, variant: plan.variant.name, trial: plan.trial })
 
 function pick<T>(
   items: readonly T[],

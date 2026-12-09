@@ -1,6 +1,7 @@
 import { countByStatus, trialLabel } from "../core/trial-summary.ts"
 import type { Reporter } from "../ports/reporter.ts"
 import { TRIAL_STATUSES, type RunInfo, type RunResult, type TrialResult, type TrialStatus } from "../ports/run.ts"
+import { caseCounts, caseOutcomes, caseStatusLabel, notCompared } from "./case-status.ts"
 import { stubCallCounts, unanticipatedCalls } from "./mcp-stub-calls.ts"
 import { quotaRejected } from "./quota-notes.ts"
 
@@ -30,7 +31,7 @@ export class ConsoleReporter implements Reporter {
   onRunStart(run: RunInfo): void {
     const { agent, sandbox } = run.environment
     const env = `agent ${agent.id} ${agent.version}, sandbox ${sandbox.id}, isolation ${sandbox.isolation}`
-    this.#out.write(`Running ${run.suite}: ${run.plannedTrials} trials (${env})\n`)
+    this.#out.write(`Running ${run.suite}: ${run.planned.length} trials (${env})\n`)
   }
 
   /** @example "PASS  greets-world [baseline] #1 (12ms)" */
@@ -47,11 +48,18 @@ export class ConsoleReporter implements Reporter {
     this.#lastQuota = reading ?? this.#lastQuota
   }
 
-  /** @example "3 trials: 2 passed, 1 failed, 0 other, 0 skipped", then the last quota reading and why the run stopped */
+  /**
+   * @example "3 trials: 2 passed, 1 failed, 0 other, 0 skipped", the cases by status and those not compared, then the
+   * last quota reading and why the run stopped
+   */
   onRunEnd(run: RunResult): void {
     const counts = countByStatus(run.trials)
     const errors = run.suiteErrors.map((e) => `\nSuite error: ${e}`).join("")
     this.#out.write(`${run.trials.length} trials: ${TRIAL_STATUSES.map((s) => `${counts[s]} ${s}`).join(", ")}${errors}\n`)
+    const cases = caseOutcomes(run.trials)
+    this.#out.write(`Cases: ${caseCounts(cases)}\n`)
+    const apart = notCompared(cases).map((c) => `${c.caseId} (${caseStatusLabel(c.status)})`)
+    if (apart.length > 0) this.#out.write(`Not compared: ${apart.join(", ")}\n`)
     if (this.#lastQuota) this.#out.write(`Quota at the end: ${this.#lastQuota}\n`)
     if (run.stopped) this.#out.write(`Run stopped: ${run.stopped.reason}\n`)
   }

@@ -7,7 +7,7 @@ import {
   type QuotaLimit,
 } from "../ports/agent.ts"
 import type { GradeContext, GradeResult, JudgeRuntime } from "../ports/grader.ts"
-import type { TrialResult, TrialStatus } from "../ports/run.ts"
+import type { RunStop, SkipCause, TrialResult, TrialStatus } from "../ports/run.ts"
 import { mergeAccess, type Sandbox, type SandboxAccess } from "../ports/sandbox.ts"
 import { asError, judgeUsageOf, quotaExhaustedOf, step, traceOf, transcriptPathOf } from "./errors.ts"
 import { stubsFor } from "./mcp-stubs.ts"
@@ -48,7 +48,6 @@ type Cleanup = readonly [label: string, task: () => unknown]
  * Every step that succeeds pushes its undo on a stack, unwound whatever failed afterwards.
  * `afterEach` is stacked once fixtures are set up and the agent prepared, so it runs even when `beforeEach` throws.
  * Any error, timeout or interruption makes the trial `other`; only graders can make it `failed`.
- * A trial whose run is already interrupted does not start.
  *
  * @example
  * const trial = await runTrial(plan, { agent, sandbox, now: Date.now, signal: interrupt.signal })
@@ -57,10 +56,8 @@ export async function runTrial(plan: TrialPlan, runtime: TrialRuntime): Promise<
   const start = runtime.now()
   const { testCase, variant } = plan
   const ids = { caseId: testCase.id, variant: variant.name, trial: plan.trial }
-  if (testCase.skipReason !== undefined) {
-    return result(plan, { status: "skipped", message: testCase.skipReason, start, stop: runtime.now(), grades: [] })
-  }
-  if (runtime.signal.aborted) return abortedTrial(plan, asError(runtime.signal.reason), start)
+  if (testCase.skipReason !== undefined)
+    return result(plan, { ...caseSkipped(testCase.skipReason), start, stop: runtime.now(), grades: [] })
 
   const errors: Error[] = []
   const cleanups: Cleanup[] = []
@@ -126,15 +123,23 @@ export async function runTrial(plan: TrialPlan, runtime: TrialRuntime): Promise<
 }
 
 /**
- * A trial the run did not start because it stopped (quota, budget): `skipped` with the stop's reason. A skipped case
- * keeps its own reason.
+ * A trial the run did not start because it stopped (quota, budget, interruption): `skipped` with the stop's cause and
+ * reason. A skipped case keeps its own.
  *
  * @example
- * stoppedTrial(plan, "quota exhausted, resets at 2026-12-09T11:50:00.000Z", Date.now()).status // "skipped"
+ * stoppedTrial(plan, { cause: "quota", reason: "quota exhausted, resets at 2026-12-09T11:50:00.000Z" }, Date.now()).skipCause // "quota"
  */
-export function stoppedTrial(plan: TrialPlan, reason: string, at: number): TrialResult {
-  return result(plan, { status: "skipped", message: plan.testCase.skipReason ?? reason, start: at, stop: at, grades: [] })
+export function stoppedTrial(plan: TrialPlan, stop: RunStop, at: number): TrialResult {
+  return notStarted(plan, skipped(stop.cause, stop.reason), at)
 }
+
+/**
+ * The stop of a run whose `signal` is aborted, said with the interruption's message.
+ *
+ * @example
+ * interruption(signal) // { cause: "interrupted", reason: "interrupted by SIGINT: cleanups ran, the remaining trials were not started" }
+ */
+export const interruption = (signal: AbortSignal): RunStop => ({ cause: "interrupted", reason: asError(signal.reason).message })
 
 /**
  * A trial that could not start, e.g. because `beforeAll` failed. A skipped case stays `skipped`.
@@ -143,9 +148,13 @@ export function stoppedTrial(plan: TrialPlan, reason: string, at: number): Trial
  * abortedTrial(plan, new Error("beforeAll failed: ..."), Date.now()).status // "other"
  */
 export function abortedTrial(plan: TrialPlan, error: Error, at: number): TrialResult {
+  return notStarted(plan, errorOutcome([error]), at)
+}
+
+/** A trial the run did not start, with `outcome`, unless its case is skipped. */
+function notStarted(plan: TrialPlan, outcome: Outcome, at: number): TrialResult {
   const { skipReason } = plan.testCase
-  const outcome: Outcome = skipReason !== undefined ? { status: "skipped", message: skipReason } : errorOutcome([error])
-  return result(plan, { ...outcome, start: at, stop: at, grades: [] })
+  return result(plan, { ...(skipReason === undefined ? outcome : caseSkipped(skipReason)), start: at, stop: at, grades: [] })
 }
 
 function agentSetup(variant: VariantDefinition, testCase: CaseDefinition, signal: AbortSignal): AgentPrepareInput {
@@ -175,7 +184,11 @@ interface Outcome {
   message?: string
   trace?: string
   quotaExhausted?: QuotaLimit
+  skipCause?: SkipCause
 }
+
+const skipped = (skipCause: SkipCause, message: string): Outcome => ({ status: "skipped", message, skipCause })
+const caseSkipped = (reason: string): Outcome => skipped("case-skipped", reason)
 
 function errorOutcome(errors: readonly Error[]): Outcome {
   const trace = traceOf(errors[0]) ?? errors[0]?.stack

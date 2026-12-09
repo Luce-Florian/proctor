@@ -96,7 +96,7 @@ describe("runSuite", () => {
     expect(events.indexOf("start second")).toBeGreaterThan(events.lastIndexOf("end first"))
   })
 
-  it("on interrupt, stops the running trial, cleans it up, starts no other, and still runs afterAll", async () => {
+  it("on interrupt, stops the running trial, cleans it up, skips the others, and still runs afterAll", async () => {
     const interrupt = new AbortController()
     const agent = new FakeAgentAdapter({ delayMs: 60_000 })
     const sandbox = new FakeSandbox()
@@ -113,10 +113,12 @@ describe("runSuite", () => {
     const run = await runSuite(withHooks, { agent, sandbox, signal: interrupt.signal })
 
     expect(Date.now() - started).toBeLessThan(5_000)
-    expect(run.trials.map((t) => [t.status, t.message])).toEqual([
-      ["other", "agent run failed: interrupted by SIGINT: cleanups ran, the remaining trials were not started"],
-      ["other", "interrupted by SIGINT: cleanups ran, the remaining trials were not started"],
+    const interrupted = "interrupted by SIGINT: cleanups ran, the remaining trials were not started"
+    expect(run.trials.map((t) => [t.status, t.message, t.skipCause])).toEqual([
+      ["other", `agent run failed: ${interrupted}`, undefined],
+      ["skipped", interrupted, "interrupted"],
     ])
+    expect(run.stopped).toEqual({ cause: "interrupted", reason: interrupted })
     expect(agent.calls).toHaveLength(1)
     expect(agent.calls[0]?.signal.aborted).toBe(true)
     expect(sandbox.live).toBe(0)
@@ -154,7 +156,7 @@ describe("runSuite", () => {
   it("notifies reporters and records the environment", async () => {
     const calls: string[] = []
     const reporter: Reporter = {
-      onRunStart: (info) => void calls.push(`start:${info.plannedTrials}`),
+      onRunStart: (info) => void calls.push(`start:${info.planned.length}`),
       onTrialEnd: () => void calls.push("trial"),
       onRunEnd: (run) => void calls.push(`end:${run.trials.length}`),
     }

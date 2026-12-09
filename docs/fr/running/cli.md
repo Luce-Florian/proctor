@@ -47,7 +47,8 @@ Liste les variantes et les cas sans rien exécuter, et les stubs MCP de chaque v
 L'exécution ne démarre plus d'essai au premier de ces événements : le quota de l'agent ou du juge est épuisé, une fenêtre d'usage atteint `--quota-stop`, ou l'exécution dépense `--max-run-cost`.
 
 - Les essais en cours finissent ; les autres sont `skipped`, avec la raison, par exemple `quota exhausted, resets at 2026-12-09T11:50:00.000Z`.
-- Les cas s'exécutent l'un après l'autre : une exécution arrêtée laisse au plus un cas partiel.
+- Les cas s'exécutent l'un après l'autre : une exécution arrêtée laisse au plus un cas partiel ; les rapports ne comparent que les cas complets (voir [Statut d'un cas](./reports.md#statut-d-un-cas)).
+- Une exécution tuée net (`kill -9`, crash) laisse tout de même son CTRF sur le disque : les essais qui ont fini, les autres `skipped`, `not run` ; `proctor report` le lit.
 - Avant le premier essai, la console affiche ce que devraient coûter les essais prévus, d'après le dernier CTRF de la suite exécutée par le même agent : `Estimated cost: $12.40 for 24 trials, from the last run of the suite (results/review/<runId>.ctrf.json)`.
 - La console affiche l'utilisation des fenêtres d'usage de l'agent à sa première lecture et à la fin de l'exécution, puis la raison de l'arrêt.
 
@@ -55,7 +56,7 @@ L'exécution ne démarre plus d'essai au premier de ces événements : le quota 
 
 | Signal | Effet |
 |---|---|
-| 1er `Ctrl-C` (ou `SIGTERM`) | les essais en cours s'arrêtent, les nettoyages et `afterAll` s'exécutent, le rapport partiel est écrit (essais `other`, code de sortie 2) |
+| 1er `Ctrl-C` (ou `SIGTERM`) | les essais en cours s'arrêtent (`other`), les nettoyages et `afterAll` s'exécutent, les essais non démarrés sont `skipped`, le rapport partiel est écrit (code de sortie 2) |
 | 2e `Ctrl-C` | les groupes de processus des agents sont tués, sortie `130` |
 
 ## Codes de sortie
@@ -64,6 +65,6 @@ L'exécution ne démarre plus d'essai au premier de ces événements : le quota 
 |---|---|
 | `0` | tout est `passed` ou `skipped` |
 | `1` | au moins un `failed` (échec de l'eval) |
-| `2` | au moins un `other` (infra, timeout), un `afterAll` en échec, ou une erreur d'usage ; prime sur `1` |
+| `2` | au moins un `other` (infra, timeout), un `afterAll` en échec, une exécution interrompue, ou une erreur d'usage ; prime sur `1` |
 | `3` | l'exécution s'est arrêtée sur le quota de l'agent, épuisé ou au-delà de `--quota-stop` : attendre la réinitialisation ; prime sur `1` et `2` |
 | `4` | l'exécution s'est arrêtée sur `--max-run-cost` ; prime sur `1` et `2` |

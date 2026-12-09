@@ -3,12 +3,10 @@ import { join } from "node:path"
 import { extraOf, groupOf, stat } from "../reporters/aggregates.ts"
 import { readCtrf } from "../reporters/ctrf.ts"
 import type { CtrfReport, CtrfTest } from "../reporters/ctrf-types.ts"
+import type { PlannedTrial } from "../ports/run.ts"
 
 /** A trial to price: the case and the variant it runs. */
-export interface PlannedTrial {
-  readonly caseId: string
-  readonly variant: string
-}
+type PricedTrial = Pick<PlannedTrial, "caseId" | "variant">
 
 /** What the planned trials should cost, and the CTRF file the estimate comes from. */
 export interface CostEstimate {
@@ -19,25 +17,25 @@ export interface CostEstimate {
 /**
  * Estimates what the planned trials will cost from the last CTRF file, in `dir`, of a run of the same agent: each trial at
  * the mean cost, agent and judge, of its case × variant in that run, or at the mean of all its priced trials when that
- * pair was not priced. `undefined` when the agent never ran the suite, or its last run priced no trial. A CTRF file that
- * cannot be read is passed over: the estimate is only indicative.
+ * pair was not priced. A run that priced no trial, e.g. killed before its first trial ended, is passed over, like a CTRF
+ * file that cannot be read: the estimate is only indicative. `undefined` when no run of the agent priced a trial.
  *
  * @example
  * await estimateRunCost("results/review", [{ caseId: "a", variant: "baseline" }], "claude-code") // { costUsd: 1.8, from: "results/review/<runId>.ctrf.json" }
  */
-export async function estimateRunCost(dir: string, planned: readonly PlannedTrial[], agentId: string): Promise<CostEstimate | undefined> {
+export async function estimateRunCost(dir: string, planned: readonly PricedTrial[], agentId: string): Promise<CostEstimate | undefined> {
   for (const from of await ctrfFilesNewestFirst(dir)) {
     const report = await readCtrf(from).catch(() => undefined)
     // A run of another agent, e.g. a dry run with --agent fake, says nothing of what this one costs.
     if (report === undefined || agentIdOf(report) !== agentId) continue
     const costUsd = price(report.results.tests, planned)
-    return costUsd === undefined ? undefined : { costUsd, from }
+    if (costUsd !== undefined) return { costUsd, from }
   }
   return undefined
 }
 
 /** What `planned` costs at the prices of `tests`; `undefined` when no test was priced. */
-function price(tests: readonly CtrfTest[], planned: readonly PlannedTrial[]): number | undefined {
+function price(tests: readonly CtrfTest[], planned: readonly PricedTrial[]): number | undefined {
   const costsByPair = new Map<string, number[]>()
   for (const test of tests) {
     const cost = costOf(test)
@@ -47,7 +45,7 @@ function price(tests: readonly CtrfTest[], planned: readonly PlannedTrial[]): nu
   }
   const overall = stat([...costsByPair.values()].flat())?.mean
   if (overall === undefined) return undefined
-  const meanOf = (trial: PlannedTrial) => stat(costsByPair.get(pairOf(trial.caseId, trial.variant)) ?? [])?.mean ?? overall
+  const meanOf = (trial: PricedTrial) => stat(costsByPair.get(pairOf(trial.caseId, trial.variant)) ?? [])?.mean ?? overall
   return planned.reduce((total, trial) => total + meanOf(trial), 0)
 }
 

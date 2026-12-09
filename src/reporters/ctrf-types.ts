@@ -1,3 +1,5 @@
+import type { RunStop, SkipCause } from "../ports/run.ts"
+
 /**
  * CTRF types, written by hand from the official JSON schema (draft-07), limited to what the harness writes.
  * @see https://github.com/ctrf-io/ctrf/blob/main/schema/ctrf.schema.json
@@ -91,7 +93,11 @@ export interface CtrfTrialExtra {
   readonly turns?: number
   readonly transcript?: string
   /** The usage window of the agent's credential that refused a request during a run that still answered. */
-  readonly quotaRejected?: { readonly window?: string; readonly resetsAt?: string }
+  readonly quotaRejected?: CtrfQuotaLimit
+  /** The usage limit the agent or the judge hit during this trial, which stopped the run. */
+  readonly quotaExhausted?: CtrfQuotaLimit
+  /** Why a `skipped` trial did not run. */
+  readonly skipCause?: SkipCause
   readonly judgeCalls?: number
   readonly judgeCostUsd?: number
   readonly judgeModel?: string
@@ -101,4 +107,18 @@ export interface CtrfTrialExtra {
   readonly mcpStubCalls?: number
   /** Of those, the calls a fallback answered: what the case did not anticipate. */
   readonly mcpStubFallbacks?: number
+}
+
+/** A usage window of a credential, `resetsAt` in ISO 8601. */
+export interface CtrfQuotaLimit {
+  readonly window?: string
+  readonly resetsAt?: string
+}
+
+/** What `toCtrf` writes in `results.extra` besides the aggregates, as the reports read it back. */
+export interface CtrfRunExtra {
+  /** Suite-level infrastructure errors, e.g. a failing `afterAll`. */
+  readonly suiteErrors?: readonly string[]
+  /** Why the run stopped before the end of its matrix; absent from a report written before the end of the run. */
+  readonly stopped?: RunStop
 }

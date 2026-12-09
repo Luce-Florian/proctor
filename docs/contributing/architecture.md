@@ -57,7 +57,7 @@ proctor/
 │   ├── fixtures/{directory,git-repo}.ts
 │   ├── graders/             # regex, tool-calls, transcript, json-path, file-changed (+ workspace-files),
 │   │                        # tool-used, verdict-equals, answer-shape (+ yes-no-contract), limits, llm-judge (+ judge-protocol)
-│   ├── reporters/           # ctrf(-types), aggregates, markdown and html (CTRF sinks), console, files
+│   ├── reporters/           # ctrf(-types), aggregates, case-status, markdown and html (CTRF sinks), console, files
 │   ├── loaders/             # registry, eval-ts, legacy-json, legacy-verdicts (oui/non → verdict, shape, judge on oui)
 │   ├── testing/             # FakeAgentAdapter, FakeSandbox, answerStub (export "@fluce/proctor/testing")
 │   ├── shared/              # leaf utilities (fs, text, ids, arrays), importable by every layer

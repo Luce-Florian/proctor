@@ -7,8 +7,8 @@ import type { AgentInfo, HostEnvironment, RunEnvironment, SandboxInfo, RunInfo, 
 import type { Sandbox } from "../ports/sandbox.ts"
 import { asError, step } from "./errors.ts"
 import { timestampedId } from "../shared/ids.ts"
-import { abortedTrial, runTrial, stoppedTrial, type TrialPlan, type TrialRuntime } from "./lifecycle.ts"
-import { buildMatrix } from "./matrix.ts"
+import { abortedTrial, interruption, runTrial, stoppedTrial, type TrialPlan, type TrialRuntime } from "./lifecycle.ts"
+import { buildMatrix, plannedTrial } from "./matrix.ts"
 import { RunBreaker } from "./run-breaker.ts"
 import type { SuiteDefinition, SuiteHook } from "./model.ts"
 
@@ -50,7 +50,7 @@ export interface RunOptions {
   /** Epoch milliseconds; injectable for tests. */
   readonly now?: () => number
   /**
-   * Interrupts the run (Ctrl-C): running trials stop and clean up, the others are not started, all are `other`;
+   * Interrupts the run (Ctrl-C): running trials stop, clean up and are `other`; the others are not started, `skipped`;
    * `afterAll` and reporters still run, so the partial report is written.
    */
   readonly signal?: AbortSignal
@@ -61,8 +61,9 @@ export interface RunOptions {
  * `concurrency` at a time, and the next case starts once they have all ended.
  * Trials are returned in matrix order whatever their completion order.
  * A failing `beforeAll` makes every trial `other`; a failing `afterAll` or `onTrialEnd` lands in `suiteErrors`.
- * The run stops starting trials at the first exhausted quota, of the agent or of the judge, or once `quotaStop` or
- * `maxRunCostUsd` is reached: the trials in flight finish, the others are `skipped`, and `stopped` says why.
+ * The run stops starting trials at the first exhausted quota, of the agent or of the judge, once `quotaStop` or
+ * `maxRunCostUsd` is reached, or on interruption: the trials in flight finish, the others are `skipped`, and `stopped`
+ * says why.
  *
  * @example
  * const run = await runSuite(definition, { agent, sandbox, repeat: 3, concurrency: 2 })
@@ -85,7 +86,7 @@ export async function runSuite(suite: SuiteDefinition, options: RunOptions): Pro
     runId,
     suite: suite.name,
     start: now(),
-    plannedTrials: plans.length,
+    planned: plans.map(plannedTrial),
     environment: {
       agent: agentVersion,
       sandbox: sandboxInfo(sandbox),
@@ -119,8 +120,8 @@ export async function runSuite(suite: SuiteDefinition, options: RunOptions): Pro
       const limit = pLimit(concurrency)
       const runOne = async (plan: TrialPlan) => {
         // A stop armed by the last trial skips nothing: the run is complete, and not reported stopped.
-        stopped ??= breaker.stop
-        const trial = stopped ? stoppedTrial(plan, stopped.reason, now()) : await runTrial(plan, runtime)
+        stopped ??= breaker.stop ?? (signal.aborted ? interruption(signal) : undefined)
+        const trial = stopped ? stoppedTrial(plan, stopped, now()) : await runTrial(plan, runtime)
         breaker.record(trial)
         return report(trial)
       }

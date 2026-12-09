@@ -1,18 +1,26 @@
+import { readdir, readFile } from "node:fs/promises"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
+  CtrfReporter,
   exitCodeFor,
   judge,
   QuotaExhaustedError,
   regex,
   runSuite,
   suite,
+  type CaseBuilder,
+  type CtrfTest,
   type Reporter,
   type SandboxSpec,
   type TrialResult,
   type Workspace,
 } from "@fluce/proctor"
 import { FakeAgentAdapter, FakeSandbox } from "@fluce/proctor/testing"
+import { main } from "../src/cli/main.ts"
+import { ctrfErrors } from "#test/ctrf-schema.ts"
 import { fakeJudge, verdict } from "#test/graders.ts"
+import { tempDir } from "#test/helpers.ts"
 
 const resetsAt = new Date("2026-12-09T11:50:00.000Z")
 const exhausted = () => new QuotaExhaustedError({ window: "five_hour", resetsAt }, "You've hit your limit")
@@ -143,6 +151,73 @@ describe("runSuite stops starting trials", () => {
       ["c #3", "skipped", reason],
     ])
     expect(run.stopped).toEqual({ cause: "budget", reason })
+    expect(run.trials[2]?.skipCause).toBe("budget")
     expect(exitCodeFor(run)).toBe(4)
+  })
+})
+
+describe("a run stopped on the quota at case 6 of 10", () => {
+  // Two variants per case, one trial each: the with-plugin trial of c06 hits the quota.
+  const caseIds = Array.from({ length: 10 }, (_, i) => `c${String(i + 1).padStart(2, "0")}`)
+  const tenCases = caseIds
+    .reduce(
+      (builder, id) => builder.case(id, (c: CaseBuilder) => c.expect(regex("answers", /./))),
+      suite("ten")
+        .variant("baseline", (v) => v.prompt((c) => c.id))
+        .variant("with-plugin", (v) => v.prompt((c) => `plugin ${c.id}`)),
+    )
+    .toDefinition()
+  const agent = new FakeAgentAdapter({
+    reply: ({ prompt }) => {
+      if (prompt === "plugin c06") throw exhausted()
+      return prompt
+    },
+  })
+
+  async function stoppedRun() {
+    const outDir = await tempDir()
+    await runSuite(tenCases, { agent, sandbox: new FakeSandbox(), reporters: [new CtrfReporter({ outDir, toolVersion: "0.0.0" })] })
+    const [name = "missing"] = await readdir(join(outDir, "ten"))
+    const file = join(outDir, "ten", name)
+    return { file, report: JSON.parse(await readFile(file, "utf8")) }
+  }
+
+  it("writes a valid CTRF: cases 1 to 5 complete, 6 partial, 7 to 10 not run, the stop and the trial that hit the quota", async () => {
+    const { report } = await stoppedRun()
+
+    expect(ctrfErrors(report)).toEqual([])
+    expect(report.results.extra.cases.map((c: { caseId: string; status: string }) => `${c.caseId} ${c.status}`)).toEqual([
+      ...caseIds.slice(0, 5).map((id) => `${id} complete`),
+      "c06 partial",
+      ...caseIds.slice(6).map((id) => `${id} not-run`),
+    ])
+    expect(report.results.extra.stopped).toEqual({ cause: "quota", reason: QUOTA_EXHAUSTED })
+    const testOf = (name: string): CtrfTest => report.results.tests.find((t: CtrfTest) => t.name === name)
+    expect(testOf("c06 [with-plugin] #1").extra).toMatchObject({
+      quotaExhausted: { window: "five_hour", resetsAt: resetsAt.toISOString() },
+    })
+    expect(testOf("c07 [baseline] #1")).toMatchObject({ status: "skipped", message: QUOTA_EXHAUSTED, extra: { skipCause: "quota" } })
+  })
+
+  it("compares the variants on cases 1 to 5 only, and lists 6 to 10 apart with why the run stopped", async () => {
+    const { file, report } = await stoppedRun()
+    const compared = caseIds.slice(0, 5)
+
+    expect(report.results.extra.ablation.map((a: { caseId: string }) => a.caseId)).toEqual(compared)
+    expect([...new Set(report.results.extra.aggregates.groups.map((g: { caseId: string }) => g.caseId))]).toEqual(compared)
+    const summary = join(await tempDir(), "summary.md")
+    expect(await main(["report", file, "--output", summary], { stdout: { write: () => true }, stderr: { write: () => true } })).toBe(0)
+    expect(await readFile(summary, "utf8")).toContain(
+      [
+        "## Cases not compared",
+        "",
+        `The run stopped (quota): ${QUOTA_EXHAUSTED}.`,
+        "",
+        "| Case | Status | Verdicts | Reason |",
+        "|---|---|---|---|",
+        "| c06 | partial | 1/2 | agent run failed: the agent's quota is exhausted (window five_hour, resets at 2026-12-09T11:50:00.000Z): You've hit your limit. Wait for the reset, or run with another credential. |",
+        ...caseIds.slice(6).map((id) => `| ${id} | not run | 0/2 | ${QUOTA_EXHAUSTED} |`),
+      ].join("\n"),
+    )
   })
 })

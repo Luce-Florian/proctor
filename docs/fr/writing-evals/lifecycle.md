@@ -89,7 +89,7 @@ flowchart LR
 
 - Au timeout, le signal passé à l'agent est annulé et l'essai devient `other` (`agent run failed: timed out after 1m: raise the case .timeout(...)…`).
 - Le nettoyage attend que l'agent s'arrête, 5 s au plus (`ABORT_GRACE_MS`), pour ne pas démonter un espace de travail dans lequel il écrit encore.
-- Une interruption (`runSuite({ signal })`, Ctrl-C dans la CLI) suit le même chemin : l'agent, `prepare` et le juge reçoivent le signal, l'essai en cours devient `other` après ses nettoyages, les suivants ne démarrent pas.
+- Une interruption (`runSuite({ signal })`, Ctrl-C dans la CLI) suit le même chemin : l'agent, `prepare` et le juge reçoivent le signal, l'essai en cours devient `other` après ses nettoyages, les suivants ne démarrent pas et sont `skipped`.
 - Une exécution d'agent en échec garde son transcript : `AgentRunError.transcriptPath` remonte dans `TrialResult.transcriptPath` et dans le `extra.transcript` du CTRF.
 - Chaque commande lancée a son propre groupe de processus : à l'annulation, SIGTERM puis SIGKILL après 2 s ; à la sortie normale, ce qu'elle a laissé en arrière-plan est tué.
 
@@ -114,4 +114,4 @@ flowchart TD
 | `passed` | tous les évaluateurs réussissent |
 | `failed` | un évaluateur renvoie `passed: false`, ou un critère `principal` est manqué même si l'évaluateur dit `passed` ; le message liste les critères manqués |
 | `other` | erreur d'infra : sandbox, fixture, `prepare`, hook, agent, sonde d'init, évaluateur qui lève une erreur, nettoyage, timeout, interruption, `beforeAll` ; ou rien n'a été évalué |
-| `skipped` | `.skip()` ; aucune sandbox créée |
+| `skipped` | `.skip()`, ou non démarré : l'exécution s'est arrêtée avant lui (quota, budget, interruption) ou ne l'a jamais atteint ; aucune sandbox créée ; `extra.skipCause` dans le CTRF dit lequel |

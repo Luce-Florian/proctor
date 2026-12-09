@@ -101,7 +101,25 @@ describe("estimateRunCost", () => {
     expect(await estimateRunCost(dir, [{ caseId: "a", variant: "baseline" }], "claude-code")).toEqual({ costUsd: 1.5, from: real })
   })
 
-  it("has no estimate for a suite never run, or whose last run priced no trial", async () => {
+  it("passes over a run that priced no trial, e.g. killed before its first trial ended", async () => {
+    const dir = await tempDir()
+    const priced = await writeRun(dir, {
+      runId: "priced",
+      agent: "claude-code",
+      modified: new Date("2026-12-07"),
+      trials: [{ caseId: "a", variant: "baseline", costUsd: 1.5 }],
+    })
+    await writeRun(dir, {
+      runId: "killed",
+      agent: "claude-code",
+      modified: new Date("2026-12-08"),
+      trials: [{ caseId: "a", variant: "baseline" }],
+    })
+
+    expect(await estimateRunCost(dir, [{ caseId: "a", variant: "baseline" }], "claude-code")).toEqual({ costUsd: 1.5, from: priced })
+  })
+
+  it("has no estimate for a suite never run, or whose runs priced no trial", async () => {
     const dir = await tempDir()
     expect(await estimateRunCost(join(dir, "never-run"), [{ caseId: "a", variant: "baseline" }], "claude-code")).toBeUndefined()
 

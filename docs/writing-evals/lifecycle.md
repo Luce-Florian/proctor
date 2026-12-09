@@ -89,7 +89,7 @@ flowchart LR
 
 - On timeout, the signal passed to the agent is aborted and the trial becomes `other` (`agent run failed: timed out after 1m: raise the case .timeout(...)…`).
 - Cleanup waits for the agent to stop, 5 s at most (`ABORT_GRACE_MS`), so as not to tear down a workspace it is still writing to.
-- An interruption (`runSuite({ signal })`, Ctrl-C in the CLI) follows the same path: the agent, `prepare` and the judge receive the signal, the running trial becomes `other` after its cleanups, the next ones do not start.
+- An interruption (`runSuite({ signal })`, Ctrl-C in the CLI) follows the same path: the agent, `prepare` and the judge receive the signal, the running trial becomes `other` after its cleanups, the next ones do not start and are `skipped`.
 - A failed agent run keeps its transcript: `AgentRunError.transcriptPath` goes up into `TrialResult.transcriptPath` and the CTRF's `extra.transcript`.
 - Each launched command has its own process group: on abort, SIGTERM then SIGKILL after 2 s; on normal exit, whatever it left in the background is killed.
 
@@ -114,4 +114,4 @@ flowchart TD
 | `passed` | all graders pass |
 | `failed` | a grader returns `passed: false`, or a `principal` criterion is missed even if the grader says `passed`; the message lists the missed criteria |
 | `other` | infra error: sandbox, fixture, `prepare`, hook, agent, init probe, grader that throws, cleanup, timeout, interruption, `beforeAll`; or nothing was graded |
-| `skipped` | `.skip()`; no sandbox created |
+| `skipped` | `.skip()`, or not started: the run stopped before it (quota, budget, interruption) or never reached it; no sandbox created; `extra.skipCause` in the CTRF says which |

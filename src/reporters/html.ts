@@ -1,4 +1,5 @@
 import { aggregatesOf, extraOf, groupOf, type Ablation, type GroupAggregate } from "./aggregates.ts"
+import { caseCounts, caseStatusLabel, notCompared, runEndNote, runExtraOf, type CaseOutcome } from "./case-status.ts"
 import { siblingPath, type CtrfSink } from "./ctrf.ts"
 import type { CtrfReport, CtrfTest } from "./ctrf-types.ts"
 import { writeTextFile } from "./files.ts"
@@ -47,7 +48,7 @@ function header(report: CtrfReport): string {
 </header>`
 }
 
-function summary(report: CtrfReport, judgeCost: number, judgeCalls: number): string {
+function summary(report: CtrfReport, judgeCost: number, judgeCalls: number, cases: readonly CaseOutcome[]): string {
   const { summary: sum, tests } = report.results
   const cost = tests.reduce((a, t) => a + (extraOf(t).costUsd ?? 0), 0)
   const counts = STATUSES.map(
@@ -65,12 +66,32 @@ function summary(report: CtrfReport, judgeCost: number, judgeCalls: number): str
       <div class="count"><span class="v num">${esc(duration(sum.stop - sum.start))}</span><span class="k">run duration</span></div>
     </div>
     <div class="bar" aria-hidden="true">${bar}</div>
+    <span class="msg">Cases: ${esc(caseCounts(cases))}</span>
   </div>
 </section>`
 }
 
+function notComparedSection(report: CtrfReport, cases: readonly CaseOutcome[]): string {
+  const apart = notCompared(cases)
+  if (apart.length === 0) return ""
+  const note = runEndNote(report)
+  const rows = apart.map(
+    (c) => `<tr>
+      <td class="mono">${esc(c.caseId)}</td>
+      <td><span class="pill ${c.status === "partial" ? "other" : "skipped"}">${esc(caseStatusLabel(c.status))}</span></td>
+      <td class="r mono num">${esc(`${c.verdicts}/${c.trials}`)}</td>
+      <td class="msg">${esc(c.reason ?? "")}</td>
+    </tr>`,
+  )
+  return `<section>
+  <h2>Cases not compared</h2>
+  ${note === undefined ? "" : `<p class="msg">${esc(note)}</p>`}
+  <div class="panel scroll"><table><thead><tr><th>Case</th><th>Status</th><th class="r">Verdicts</th><th>Reason</th></tr></thead>
+    <tbody>${rows.join("")}</tbody></table></div>
+</section>`
+}
+
 function variantCard(g: GroupAggregate): string {
-  const graded = g.passed + g.failed
   const rows = [
     ["Passed trials", `${g.passed} / ${g.trials}`],
     ["Criteria", percent(g.criteria)],
@@ -81,11 +102,9 @@ function variantCard(g: GroupAggregate): string {
     ["Mean duration", duration(g.durationMs?.mean)],
     ["Judge", g.judgeCalls > 0 ? `${g.judgeCalls} call${g.judgeCalls > 1 ? "s" : ""}, ${usd(g.judgeCostUsd)}` : "no call"],
   ]
-  const excluded = g.trials - graded - g.skipped
   return `<div class="panel variant">
     <h3>${esc(g.variant)}</h3>
     <dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
-    ${excluded > 0 ? `<span class="msg">${excluded} trial${excluded > 1 ? "s" : ""} with an infrastructure error, left out of the means</span>` : ""}
   </div>`
 }
 
@@ -97,7 +116,7 @@ function ablationCard(a: Ablation): string {
       ${row("Criteria", points(a.criteria), trend(a.criteria))}
       ${row("Score", signed(a.score, 2), trend(a.score))}
       ${row("Cost", signedUsd(a.costUsd), trend(a.costUsd, true))}
-      ${row("Pass rate", a.passRate === undefined ? NONE : `${signed(a.passRate * 100, 0)} pts`, trend(a.passRate))}
+      ${row("Pass rate", points(a.passRate), trend(a.passRate))}
     </dl>
   </div>`
 }
@@ -150,17 +169,17 @@ function trialsTable(tests: readonly CtrfTest[]): string {
 }
 
 /**
- * Renders a CTRF document as one self-contained HTML page: summary, variant comparison with the ablation,
- * criteria × trials heatmap, trials, raw CTRF. No request but the optional Google Fonts stylesheet; light and dark.
+ * Renders a CTRF document as one self-contained HTML page: summary, variant comparison with the ablation and criteria ×
+ * trials heatmap of each complete case, the cases not compared, trials, raw CTRF. No request but the optional Google Fonts stylesheet; light and dark.
  *
  * @example
  * const html = renderHtml(JSON.parse(await readFile("run.ctrf.json", "utf8")))
  */
 export function renderHtml(report: CtrfReport, options: RenderOptions = {}): string {
-  const { aggregates, ablation } = aggregatesOf(report, options.baseline)
+  const { aggregates, ablation, cases } = aggregatesOf(report, options.baseline)
   const tests = report.results.tests
-  const cases = [...new Set(tests.map(caseOf))]
-  const byCase = cases.map((caseId) => {
+  const complete = cases.filter((c) => c.status === "complete").map((c) => c.caseId)
+  const byCase = complete.map((caseId) => {
     const groups = aggregates.groups.filter((g) => g.caseId === caseId)
     const deltas = ablation.filter((a) => a.caseId === caseId)
     const caseTests = tests.filter((t) => caseOf(t) === caseId)
@@ -170,7 +189,7 @@ export function renderHtml(report: CtrfReport, options: RenderOptions = {}): str
       ${heatmap(caseTests)}
     </section>`
   })
-  const suiteErrors = (report.results.extra?.suiteErrors ?? []) as string[]
+  const { suiteErrors = [] } = runExtraOf(report)
   return `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -187,12 +206,13 @@ ${header(report)}
   <button class="tab" role="tab" id="tab-json" aria-selected="false" aria-controls="view-json">CTRF JSON</button>
 </div>
 <div id="view-report" role="tabpanel" aria-labelledby="tab-report" class="wrap">
-${summary(report, aggregates.judge.costUsd, aggregates.judge.calls)}
+${summary(report, aggregates.judge.costUsd, aggregates.judge.calls, cases)}
 <div class="legend">
   <span><span class="cell met">✓</span>met</span><span><span class="cell miss">✗</span>missed</span>
-  <span><span class="cell na">${NONE}</span>not graded (infrastructure error)</span><span>Decoy met = false positive avoided · ablation: variant mean − ${esc(aggregates.baseline)} mean</span>
+  <span><span class="cell na">${NONE}</span>not graded</span><span>Decoy met = false positive avoided · ablation: variant mean − ${esc(aggregates.baseline)} mean</span>
 </div>
 ${byCase.join("\n")}
+${notComparedSection(report, cases)}
 <section><h2>Trials</h2>${trialsTable(tests)}${unanticipatedCallNotes(tests)
     .map(({ trial, note }) => `<p class="msg"><b>Unanticipated MCP calls:</b> ${esc(trial)}: ${esc(note)}</p>`)
     .join("")}${quotaRejectedNotes(tests)

@@ -1,6 +1,6 @@
 import { isAbsolute, relative, resolve } from "node:path"
 import { exitCodeFor, type ExitCode } from "../core/exit-code.ts"
-import { buildMatrix } from "../core/matrix.ts"
+import { buildMatrix, plannedTrial } from "../core/matrix.ts"
 import { runSuite } from "../core/orchestrator.ts"
 import { loadSuite } from "../loaders/index.ts"
 import { ConsoleReporter, type Output } from "../reporters/console.ts"
@@ -73,7 +73,7 @@ export async function runCommand(
     .flat()
     // A skipped case costs nothing.
     .filter((plan) => plan.testCase.skipReason === undefined)
-    .map((plan) => ({ caseId: plan.testCase.id, variant: plan.variant.name }))
+    .map(plannedTrial)
   const estimate = await estimateRunCost(ctrfDir(outDir, definition.name), planned, agent.id)
   if (estimate) {
     io.stdout.write(

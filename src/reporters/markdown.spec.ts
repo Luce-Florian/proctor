@@ -104,6 +104,22 @@ describe("markdown summary", () => {
     expect(markdown).toContain("| review | with-sdlc | +50 pts | +0.63 | +$0.800 | +50 pts |")
   })
 
+  it("compares the complete cases only, and lists the others apart with their status", () => {
+    const markdown = renderMarkdown(report)
+
+    expect(markdown).toContain("Cases: 1 complete, 1 partial.")
+    expect(markdown).not.toContain("| flaky | baseline | 1/1 |")
+    expect(markdown).toContain(
+      [
+        "## Cases not compared",
+        "",
+        "| Case | Status | Verdicts | Reason |",
+        "|---|---|---|---|",
+        "| flaky | partial | 1/2 | agent run failed: crash |",
+      ].join("\n"),
+    )
+  })
+
   it("keeps a markdown row on one line whatever the line endings of a message", () => {
     const crlf = renderMarkdown({ ...report, results: { ...report.results, tests: [{ ...tests[0], message: "a\r\nb\rc" } as CtrfTest] } })
     expect(crlf).toContain("| a b c |")

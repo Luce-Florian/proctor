@@ -58,6 +58,7 @@ export {
   type RunAggregates,
   type Stat,
 } from "./reporters/aggregates.ts"
+export { caseOutcomes, CASE_STATUSES, type CaseOutcome, type CaseStatus } from "./reporters/case-status.ts"
 export type * from "./reporters/ctrf-types.ts"
 export type * from "./core/model.ts"
 export * from "./ports/index.ts"

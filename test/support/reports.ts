@@ -1,5 +1,5 @@
-// A review case over two variants, with verdicts, scores and costs as a CTRF report holds them:
-// the input of the aggregates, the markdown summary and the HTML report.
+// A complete review case over two variants, with verdicts, scores and costs as a CTRF report holds them, and a partial
+// case: the input of the aggregates, the markdown summary and the HTML report.
 import type { CtrfReport, CtrfTest } from "@fluce/proctor"
 
 interface Verdict {
@@ -11,19 +11,20 @@ interface Verdict {
   why?: string
 }
 
-/** Trial `n` of `variant`: one criterion per `met`, the first principal, the third a decoy. */
+/** Trial `n` of `variant` in `caseId`: one criterion per `met`, the first principal, the third a decoy. */
 export const trial = (
   variant: string,
   n: number,
   met: boolean[],
   extra: Record<string, unknown> = {},
   status: CtrfTest["status"] = "passed",
+  caseId = "review",
 ): CtrfTest => ({
-  name: `review [${variant}] #${n}`,
+  name: `${caseId} [${variant}] #${n}`,
   status,
   duration: 1000 * n,
-  suite: ["s", "review", variant],
-  labels: { case: "review", variant, trial: n },
+  suite: ["s", caseId, variant],
+  labels: { case: caseId, variant, trial: n },
   extra: {
     criteria: met.map((m, i): Verdict => ({
       id: `c0${i + 1}`,
@@ -39,7 +40,9 @@ export const tests: CtrfTest[] = [
   trial("baseline", 1, [true, false, true], { score: 0.5, costUsd: 0.3, judgeCalls: 1, judgeCostUsd: 0.05 }),
   trial("baseline", 2, [true, false, false], { score: 0.25, costUsd: 0.5, judgeCalls: 2, judgeCostUsd: 0.1 }, "failed"),
   trial("with-sdlc", 1, [true, true, true], { score: 1, costUsd: 1.2, judgeCalls: 1, judgeCostUsd: 0.05 }),
-  trial("with-sdlc", 2, [], {}, "other"),
+  // One trial without a verdict: the case is partial, left out of the comparison.
+  trial("baseline", 1, [true], { costUsd: 9 }, "passed", "flaky"),
+  { ...trial("with-sdlc", 1, [], {}, "other", "flaky"), message: "agent run failed: crash" },
 ]
 
 export const report: CtrfReport = {
@@ -49,7 +52,7 @@ export const report: CtrfReport = {
   timestamp: "2026-09-30T10:00:00.000Z",
   results: {
     tool: { name: "proctor" },
-    summary: { tests: 4, passed: 2, failed: 1, skipped: 0, pending: 0, other: 1, start: 0, stop: 60_000 },
+    summary: { tests: 5, passed: 3, failed: 1, skipped: 0, pending: 0, other: 1, start: 0, stop: 60_000 },
     environment: {
       reportName: "s",
       extra: {

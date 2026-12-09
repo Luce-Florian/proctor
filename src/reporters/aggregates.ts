@@ -1,3 +1,4 @@
+import { caseOutcomes, hasVerdict, type CaseOutcome } from "./case-status.ts"
 import type { CtrfReport, CtrfStatus, CtrfTest, CtrfTrialExtra } from "./ctrf-types.ts"
 
 /** Variant the others are compared with, unless the run says otherwise (`--baseline`). */
@@ -49,21 +50,25 @@ export interface Ablation {
   readonly criteria?: number
   readonly score?: number
   readonly costUsd?: number
-  /** Difference of the pass rates, in `[-1, 1]`; absent when a side has no graded trial (all `other`, say). */
-  readonly passRate?: number
+  /** Difference of the pass rates, in `[-1, 1]`. */
+  readonly passRate: number
 }
 
 export interface Aggregates {
   readonly baseline: string
   readonly groups: readonly GroupAggregate[]
-  /** Every judge call of the run, retries included, and what they cost. */
+  /** Every judge call of the run, retries included, and what they cost, complete cases or not. */
   readonly judge: { readonly calls: number; readonly costUsd: number }
 }
 
-/** What `results.extra` holds: aggregates and ablation, derived from the tests only. */
+/** What `results.extra` holds: aggregates, ablation and the status of each case, derived from the tests only. */
 export interface RunAggregates {
+  /** Over the complete cases only. */
   readonly aggregates: Aggregates
+  /** Over the complete cases only. */
   readonly ablation: readonly Ablation[]
+  /** Every case, in the order of the tests: the reports list apart those that are not complete. */
+  readonly cases: readonly CaseOutcome[]
 }
 
 /**
@@ -100,7 +105,7 @@ const share = (criteria: readonly { readonly met: boolean }[]) =>
   criteria.length === 0 ? undefined : criteria.filter((c) => c.met).length / criteria.length
 
 function group(caseId: string, variant: string, tests: readonly CtrfTest[]): GroupAggregate {
-  const graded = tests.filter((t) => t.status === "passed" || t.status === "failed")
+  const graded = tests.filter(hasVerdict)
   const criteria = graded.map((t) => extraOf(t).criteria ?? [])
   const met = stat(defined(criteria.map(share)))
   const decoysMet = stat(defined(criteria.map((cs) => share(cs.filter((c) => c.decoy)))))
@@ -132,8 +137,8 @@ function group(caseId: string, variant: string, tests: readonly CtrfTest[]): Gro
 const delta = (variant?: Stat, baseline?: Stat) => (variant && baseline ? variant.mean - baseline.mean : undefined)
 
 function ablate(variant: GroupAggregate, baseline: GroupAggregate): Ablation {
-  const rate = (g: GroupAggregate) => (g.passed + g.failed === 0 ? undefined : g.passed / (g.passed + g.failed))
-  const [variantRate, baselineRate] = [rate(variant), rate(baseline)]
+  // A complete case: every trial of the group has a verdict, so the group has at least one.
+  const rate = (g: GroupAggregate) => g.passed / (g.passed + g.failed)
   const criteria = delta(variant.criteria, baseline.criteria)
   const score = delta(variant.score, baseline.score)
   const cost = delta(variant.costUsd, baseline.costUsd)
@@ -144,21 +149,26 @@ function ablate(variant: GroupAggregate, baseline: GroupAggregate): Ablation {
     ...(criteria !== undefined && { criteria }),
     ...(score !== undefined && { score }),
     ...(cost !== undefined && { costUsd: cost }),
-    ...(variantRate !== undefined && baselineRate !== undefined && { passRate: variantRate - baselineRate }),
+    passRate: rate(variant) - rate(baseline),
   }
 }
 
 /**
- * Aggregates the tests of a CTRF document per case × variant, in their order, then compares each variant with
- * `baseline` on the same case. Reads only the tests, so it also works on an archived report.
+ * Gives each case of a CTRF document its status, then aggregates the tests of the complete cases per case × variant, in
+ * their order, and compares each variant with `baseline` on the same case: a case where a trial has no verdict would
+ * compare variants on different trials. The judge total covers every test. Reads only the tests, so it also works on
+ * an archived report, or on the report of a run that did not end.
  *
  * @example
- * const { aggregates, ablation } = aggregate(report.results.tests, "baseline")
+ * const { aggregates, ablation, cases } = aggregate(report.results.tests, "baseline")
  * ablation[0] // { caseId: "x", variant: "with-sdlc", baseline: "baseline", criteria: 0.25, costUsd: 0.92, passRate: 0 }
+ * cases[1] // { caseId: "y", status: "partial", trials: 2, verdicts: 1, reason: "quota exhausted, …" }
  */
 export function aggregate(tests: readonly CtrfTest[], baseline = DEFAULT_BASELINE): RunAggregates {
+  const cases = caseOutcomes(tests.map((test) => ({ ...test, caseId: groupOf(test).caseId, skipCause: extraOf(test).skipCause })))
+  const complete = new Set(cases.filter((c) => c.status === "complete").map((c) => c.caseId))
   const keyed = new Map<string, { caseId: string; variant: string; tests: CtrfTest[] }>()
-  for (const test of tests) {
+  for (const test of tests.filter((t) => complete.has(groupOf(t).caseId))) {
     const { caseId, variant } = groupOf(test)
     const key = JSON.stringify([caseId, variant])
     const entry = keyed.get(key) ?? { caseId, variant, tests: [] }
@@ -170,8 +180,8 @@ export function aggregate(tests: readonly CtrfTest[], baseline = DEFAULT_BASELIN
     const base = groups.find((b) => b.caseId === g.caseId && b.variant === baseline)
     return base && g !== base ? [ablate(g, base)] : []
   })
-  const judge = { calls: sum(groups.map((g) => g.judgeCalls)), costUsd: sum(groups.map((g) => g.judgeCostUsd)) }
-  return { aggregates: { baseline, groups, judge }, ablation }
+  const judge = { calls: sum(tests.map((t) => extraOf(t).judgeCalls ?? 0)), costUsd: sum(tests.map((t) => extraOf(t).judgeCostUsd ?? 0)) }
+  return { aggregates: { baseline, groups, judge }, ablation, cases }
 }
 
 /**
