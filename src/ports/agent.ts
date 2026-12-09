@@ -87,8 +87,45 @@ export interface AgentRunResult {
   readonly pluginSha?: string
   /** Path of the raw transcript, when the adapter keeps one. */
   readonly transcriptPath?: string
+  /**
+   * Set when the agent's quota refused a request during a run that still ended with an answer, e.g. a refused
+   * sub-agent: the answer may be degraded.
+   */
+  readonly quotaRejected?: QuotaLimit
   /** Adapter-specific payload, never read by the core. */
   readonly raw?: unknown
+}
+
+/** A usage window of the agent's credential that refused a request, as far as the agent reports it. */
+export interface QuotaLimit {
+  /** The window, as the agent names it, e.g. `five_hour`. */
+  readonly window?: string
+  /** When the window resets. */
+  readonly resetsAt?: Date
+}
+
+/**
+ * Thrown by {@link AgentAdapter.run} when the run ended on the usage limit of the agent's credential: its answer is the
+ * limit's message, never graded. `detail` is what the agent said.
+ *
+ * @example
+ * throw new QuotaExhaustedError({ window: "five_hour", resetsAt: new Date("2026-12-09T11:50:00Z") }, "You've hit your limit")
+ */
+export class QuotaExhaustedError extends Error {
+  override readonly name = "QuotaExhaustedError"
+
+  constructor(
+    readonly limit: QuotaLimit,
+    detail: string,
+  ) {
+    super(`the agent's quota is exhausted${describeLimit(limit)}: ${detail}. Wait for the reset, or run with another credential.`)
+  }
+}
+
+/** `(window five_hour, resets at 2026-12-09T11:50:00.000Z)`, with what is known of the limit. */
+function describeLimit({ window, resetsAt }: QuotaLimit): string {
+  const known = [window && `window ${window}`, resetsAt && `resets at ${resetsAt.toISOString()}`].filter(Boolean)
+  return known.length > 0 ? ` (${known.join(", ")})` : ""
 }
 
 /**

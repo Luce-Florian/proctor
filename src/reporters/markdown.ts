@@ -4,6 +4,7 @@ import { siblingPath, type CtrfSink } from "./ctrf.ts"
 import type { CtrfReport, CtrfTest } from "./ctrf-types.ts"
 import { writeTextFile } from "./files.ts"
 import { unanticipatedCallNotes } from "./mcp-stub-calls.ts"
+import { quotaRejectedNotes } from "./quota-notes.ts"
 
 /**
  * Renders a CTRF document as a markdown summary. Reads only the CTRF, so it also works on archived reports.
@@ -41,6 +42,7 @@ export function renderMarkdown(report: CtrfReport, options: RenderOptions = {}):
     ...tests.map(row),
     "",
     ...unanticipatedCallNotes(tests).map(({ trial, note }) => `**Unanticipated MCP calls:** ${trial}: ${note}\n`),
+    ...quotaRejectedNotes(tests).map(({ trial, note }) => `**Quota refused a request:** ${trial}: ${note}\n`),
     "## Aggregates",
     "",
     "| Case | Variant | Passed | Criteria | Decoys | Principal | Score | Cost | Judge |",

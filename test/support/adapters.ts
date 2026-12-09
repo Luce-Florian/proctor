@@ -42,6 +42,14 @@ export async function fakeWorkspace(streamName: string, extra: Record<string, st
   }
 }
 
+/** A sandbox that hands out `workspace` as it is, e.g. a {@link fakeWorkspace}, and destroys nothing. */
+export const givenSandbox = (workspace: Workspace) => ({
+  id: "given",
+  isolation: "full" as const,
+  create: async () => workspace,
+  destroy: async () => undefined,
+})
+
 export const exists = (path: string) =>
   access(path).then(
     () => true,

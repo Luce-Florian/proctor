@@ -90,6 +90,8 @@ export interface CtrfTrialExtra {
   readonly model?: string
   readonly turns?: number
   readonly transcript?: string
+  /** The usage window of the agent's credential that refused a request during a run that still answered. */
+  readonly quotaRejected?: { readonly window?: string; readonly resetsAt?: string }
   readonly judgeCalls?: number
   readonly judgeCostUsd?: number
   readonly judgeModel?: string

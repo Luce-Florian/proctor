@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { AgentRunError } from "../../../ports/agent.ts"
+import { AgentRunError, QuotaExhaustedError } from "../../../ports/agent.ts"
 import { REDACTED } from "../../redact.ts"
 import { ClaudeCodeAdapter, findExecutable } from "./adapter.ts"
 import { fakeClaude, fakeWorkspace, input, oauth, stream } from "#test/adapters.ts"
@@ -133,6 +133,54 @@ describe("ClaudeCodeAdapter", () => {
     expect(error).toBeInstanceOf(AgentRunError)
     expect((error as AgentRunError).message).toContain("isolation probe")
     expect(await readFile((error as AgentRunError).transcriptPath, "utf8")).toContain('"subtype":"init"')
+  })
+
+  /**
+   * The usage-limit streams are built by hand from the events recorded on Claude Code 2.1.332 and quoted in issue #36:
+   * the init of say-ok.jsonl, the `rejected` rate_limit_event of a 5-hour window, then either a `<synthetic>` assistant
+   * message carrying the API error fields (`usage-limit-api-error`) or a `local_command_source` one with a result of
+   * `num_turns: 0` and `is_error: false` (`usage-limit-local-command`); `rejected-then-answered` is say-ok.jsonl with
+   * that event before the answer. To record them, run `claude -p --output-format stream-json --verbose` with a
+   * `CLAUDE_CODE_OAUTH_TOKEN` whose 5-hour window is exhausted, then anonymize them as the other fixtures are.
+   */
+  it.each(["usage-limit-api-error", "usage-limit-local-command"])(
+    "throws a quota error, never an answer, when the run ends on a usage limit (%s)",
+    async (streamName) => {
+      const ws = await fakeWorkspace(streamName)
+      const transcriptsDir = join(ws.record, "..", "transcripts")
+
+      const error: unknown = await adapter({ transcriptsDir })
+        .run(input(), ws)
+        .catch((e: unknown) => e)
+
+      expect(error).toBeInstanceOf(AgentRunError)
+      expect(await readFile((error as AgentRunError).transcriptPath, "utf8")).toContain('"type":"rate_limit_event"')
+      expect((error as AgentRunError).cause).toEqual(
+        new QuotaExhaustedError(
+          { window: "five_hour", resetsAt: new Date("2026-12-09T11:50:00.000Z") },
+          "You've hit your individual spend limit · ask your admin to raise it at … · your 5-hour limit resets 12:50pm (Europe/Paris)",
+        ),
+      )
+    },
+  )
+
+  it("flags an answer given after the quota refused a request: it may be degraded", async () => {
+    const ws = await fakeWorkspace("rejected-then-answered")
+
+    const result = await adapter().run(input(), ws)
+
+    expect(result).toMatchObject({
+      finalText: "ok",
+      quotaRejected: { window: "five_hour", resetsAt: new Date("2026-12-09T11:50:00.000Z") },
+    })
+  })
+
+  it("leaves a run the quota never refused unflagged", async () => {
+    const ws = await fakeWorkspace("say-ok")
+
+    const result = await adapter().run(input(), ws)
+
+    expect(result).not.toHaveProperty("quotaRejected")
   })
 
   it("masks the credential in the transcript, tool outputs and final text", async () => {

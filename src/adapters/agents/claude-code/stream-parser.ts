@@ -1,4 +1,4 @@
-import type { AgentRunResult, TokenUsage, ToolCall } from "../../../ports/agent.ts"
+import type { AgentRunResult, QuotaLimit, TokenUsage, ToolCall } from "../../../ports/agent.ts"
 import { parseJsonOrUndefined } from "../../../shared/text.ts"
 
 /** The `system/init` event: what the session loaded (MCP servers, plugins, tools, model). */
@@ -56,9 +56,27 @@ type ContentBlock =
 interface MessageEvent {
   readonly type: "assistant" | "user"
   readonly message?: { readonly content?: readonly ContentBlock[] | string }
+  /** Set on the `<synthetic>` message the CLI writes for a failed API call, e.g. `usage_limit_reached` (status 429). */
+  readonly api_error?: string
 }
 
-type StreamEvent = InitEvent | ResultEvent | MessageEvent | { readonly type: string; readonly subtype?: string }
+/** A `rate_limit_event`: the state of the credential's usage windows, sent when it changes. */
+interface RateLimitEvent {
+  readonly type: "rate_limit_event"
+  readonly rate_limit_info?: {
+    /** `allowed`, or `rejected` once a window refuses requests. */
+    readonly status?: string
+    /** The window the status is about, e.g. `five_hour`. */
+    readonly rateLimitType?: unknown
+    /** When that window resets, in seconds since the epoch. */
+    readonly resetsAt?: unknown
+  }
+}
+
+type StreamEvent = InitEvent | ResultEvent | MessageEvent | RateLimitEvent | { readonly type: string; readonly subtype?: string }
+
+/** The API error of the message the CLI writes when the credential's usage limit is reached. */
+const USAGE_LIMIT_REACHED = "usage_limit_reached"
 
 /** What {@link StreamCollector.finish} needs beyond the stream itself. */
 export interface FinishOptions {
@@ -79,6 +97,8 @@ export interface FinishOptions {
 export class StreamCollector {
   #init: InitEvent | undefined
   #result: ResultEvent | undefined
+  #rejected: QuotaLimit | undefined
+  #assistantError: string | undefined
   readonly #hooks: HookEvent[] = []
   #lastText = ""
   readonly #calls: { id: string; call: ToolCall }[] = []
@@ -100,6 +120,17 @@ export class StreamCollector {
   }
 
   /**
+   * The window the run ended on, when it ended on the credential's usage limit: its answer is then the limit's message.
+   * Two endings say so: the last assistant message is a `usage_limit_reached` API error, or a window refused the
+   * session and the result counts no turn (the CLI answered on its own, `is_error: false`).
+   */
+  get usageLimit(): QuotaLimit | undefined {
+    const apiError = this.#assistantError === USAGE_LIMIT_REACHED
+    const noTurn = this.#result?.num_turns === 0 && this.#rejected !== undefined
+    return apiError || noTurn ? (this.#rejected ?? {}) : undefined
+  }
+
+  /**
    * Parses one line and returns the event, or `undefined` for a blank or non-JSON line.
    *
    * @example
@@ -111,6 +142,7 @@ export class StreamCollector {
     if (isInit(event)) this.#init = event
     else if (event.type === "system" && event.subtype === "hook_started") this.#hooks.push(event as HookEvent)
     else if (event.type === "result") this.#result = event as ResultEvent
+    else if (event.type === "rate_limit_event") this.#recordRateLimit(event as RateLimitEvent)
     else if (event.type === "assistant" || event.type === "user") this.#message(event as MessageEvent)
     return event
   }
@@ -135,11 +167,23 @@ export class StreamCollector {
       ...(result.total_cost_usd !== undefined && { costUsd: result.total_cost_usd }),
       ...(model !== undefined && { model }),
       ...(options.transcriptPath !== undefined && { transcriptPath: options.transcriptPath }),
+      ...(this.#rejected && { quotaRejected: this.#rejected }),
       raw: { init: this.#init, result },
     }
   }
 
+  #recordRateLimit(event: RateLimitEvent) {
+    const info = event.rate_limit_info
+    if (info?.status !== "rejected") return
+    this.#rejected = {
+      ...(typeof info.rateLimitType === "string" && { window: info.rateLimitType }),
+      // Read from the stream as it came: a reset time that is not a number of seconds is left out, not an Invalid Date.
+      ...(Number.isFinite(info.resetsAt) && { resetsAt: new Date(Number(info.resetsAt) * 1000) }),
+    }
+  }
+
   #message(event: MessageEvent) {
+    if (event.type === "assistant") this.#assistantError = event.api_error
     const content = event.message?.content
     if (!Array.isArray(content)) return
     for (const block of content as readonly ContentBlock[]) {

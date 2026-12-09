@@ -32,6 +32,41 @@ describe("stream parser", () => {
     ])
   })
 
+  it.each(["usage-limit-api-error", "usage-limit-local-command"])(
+    "reads the window a run that ended on a usage limit hit (%s)",
+    async (name) => {
+      const collector = await collect(name)
+
+      expect(collector.usageLimit).toEqual({ window: "five_hour", resetsAt: new Date("2026-12-09T11:50:00.000Z") })
+    },
+  )
+
+  it.each(["rejected-then-answered", "say-ok", "not-logged-in"])(
+    "sees no usage limit at the end of a run that answered or failed otherwise (%s)",
+    async (name) => {
+      const collector = await collect(name)
+
+      expect(collector.usageLimit).toBeUndefined()
+    },
+  )
+
+  it("flags a run whose quota refused a request before it answered", async () => {
+    const result = (await collect("rejected-then-answered")).finish({ durationMs: 1 })
+
+    expect(result).toMatchObject({
+      finalText: "ok",
+      quotaRejected: { window: "five_hour", resetsAt: new Date("2026-12-09T11:50:00.000Z") },
+    })
+  })
+
+  it("leaves out a reset time that is not a number of seconds rather than reading an invalid date", () => {
+    const collector = new StreamCollector()
+    collector.add('{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":"soon","rateLimitType":"five_hour"}}')
+    collector.add('{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"You\'ve hit your limit"}')
+
+    expect(collector.usageLimit).toEqual({ window: "five_hour" })
+  })
+
   it("ignores lines that are not JSON and throws when the result never came", () => {
     const collector = new StreamCollector()
     expect(collector.add("warning: something")).toBeUndefined()

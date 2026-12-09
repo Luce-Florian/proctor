@@ -3,6 +3,7 @@ import { siblingPath, type CtrfSink } from "./ctrf.ts"
 import type { CtrfReport, CtrfTest } from "./ctrf-types.ts"
 import { writeTextFile } from "./files.ts"
 import { unanticipatedCallNotes } from "./mcp-stub-calls.ts"
+import { quotaRejectedNotes } from "./quota-notes.ts"
 import { duration, NONE, percent, points, score, signed, signedUsd, usd, usdMeanSd, type RenderOptions } from "./format.ts"
 
 const caseOf = (test: CtrfTest) => groupOf(test).caseId
@@ -194,6 +195,8 @@ ${summary(report, aggregates.judge.costUsd, aggregates.judge.calls)}
 ${byCase.join("\n")}
 <section><h2>Trials</h2>${trialsTable(tests)}${unanticipatedCallNotes(tests)
     .map(({ trial, note }) => `<p class="msg"><b>Unanticipated MCP calls:</b> ${esc(trial)}: ${esc(note)}</p>`)
+    .join("")}${quotaRejectedNotes(tests)
+    .map(({ trial, note }) => `<p class="msg"><b>Quota refused a request:</b> ${esc(trial)}: ${esc(note)}</p>`)
     .join("")}</section>
 ${suiteErrors.map((e) => `<p class="msg"><b>Suite error:</b> ${esc(e)}</p>`).join("")}
 </div>
