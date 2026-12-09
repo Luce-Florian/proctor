@@ -15,6 +15,8 @@ Exécute un `*.eval.ts`, ou un thème au [format du banc bash historique](../leg
 |---|---|
 | `--repeat <n>` | essais par cas × variante (1 par défaut) |
 | `-j, --concurrency <n>` | essais d'un même cas en parallèle (1 par défaut) ; les cas s'exécutent l'un après l'autre, le suivant démarre quand tous les essais du cas en cours sont finis ; le rapport garde l'ordre de la matrice |
+| `--quota-stop <ratio>` | ne démarre plus aucun essai dès qu'une fenêtre d'usage de l'identifiant de l'agent atteint cette part, par exemple `0.9` ; ignoré quand l'agent ne rend pas d'utilisation (`fake`) |
+| `--max-run-cost <usd>` | ne démarre plus aucun essai dès que l'agent et le juge ont dépensé ce nombre de dollars US sur l'exécution ; un essai qui finit sur une erreur de l'agent ne compte aucun coût, l'agent n'en rend pas |
 | `--case <id>` / `--variant <name>` | filtre la matrice ; répétable ou séparé par des virgules (`--case a,b`), avant ou après `<file>` |
 | `--agent <id>` | `claude-code` ou `fake` |
 | `--sandbox <id>` | `srt` par défaut (isolation `full`) ; `local-temp` sur demande (isolation `degraded`, avec un avertissement) ; `fake` par défaut avec `--agent fake`, qui vérifie une vraie sandbox quand on en donne une ([sandboxes](../sandboxes.md#verifier-la-sandbox-sans-modele)) |
@@ -40,6 +42,15 @@ proctor report <ctrf.json> [--format html] [-o <file>] [--baseline <variant>]
 
 Liste les variantes et les cas sans rien exécuter, et les stubs MCP de chaque variante, par exemple `with-pgsql  mcp stubs: pgsql (2 tools)`.
 
+## S'arrêter avant la fin
+
+L'exécution ne démarre plus d'essai au premier de ces événements : le quota de l'agent ou du juge est épuisé, une fenêtre d'usage atteint `--quota-stop`, ou l'exécution dépense `--max-run-cost`.
+
+- Les essais en cours finissent ; les autres sont `skipped`, avec la raison, par exemple `quota exhausted, resets at 2026-12-09T11:50:00.000Z`.
+- Les cas s'exécutent l'un après l'autre : une exécution arrêtée laisse au plus un cas partiel.
+- Avant le premier essai, la console affiche ce que devraient coûter les essais prévus, d'après le dernier CTRF de la suite exécutée par le même agent : `Estimated cost: $12.40 for 24 trials, from the last run of the suite (results/review/<runId>.ctrf.json)`.
+- La console affiche l'utilisation des fenêtres d'usage de l'agent à sa première lecture et à la fin de l'exécution, puis la raison de l'arrêt.
+
 ## Interruption
 
 | Signal | Effet |
@@ -54,3 +65,5 @@ Liste les variantes et les cas sans rien exécuter, et les stubs MCP de chaque v
 | `0` | tout est `passed` ou `skipped` |
 | `1` | au moins un `failed` (échec de l'eval) |
 | `2` | au moins un `other` (infra, timeout), un `afterAll` en échec, ou une erreur d'usage ; prime sur `1` |
+| `3` | l'exécution s'est arrêtée sur le quota de l'agent, épuisé ou au-delà de `--quota-stop` : attendre la réinitialisation ; prime sur `1` et `2` |
+| `4` | l'exécution s'est arrêtée sur `--max-run-cost` ; prime sur `1` et `2` |

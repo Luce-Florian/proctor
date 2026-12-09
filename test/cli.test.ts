@@ -42,6 +42,13 @@ async function ctrfFile(suite: string) {
 
 const readCtrf = async (suite: string) => JSON.parse(await readFile(await ctrfFile(suite), "utf8"))
 
+/** Rewrites a CTRF file as if every trial of its run had cost `costUsd`. */
+async function priceEveryTrial(file: string, costUsd: number) {
+  const report = JSON.parse(await readFile(file, "utf8"))
+  for (const test of report.results.tests) test.extra.costUsd = costUsd
+  await writeFile(file, JSON.stringify(report))
+}
+
 describe("proctor run", () => {
   it("runs examples/hello.eval.ts with --agent fake: exit 0, valid CTRF and <runId>.summary.md", async () => {
     const { code, stdout } = await cli("run", hello, "--agent", "fake", "--out", out)
@@ -105,6 +112,20 @@ describe("proctor run", () => {
 
     const files = await readdir(join(out, "hello"))
     expect(files.filter((f) => f.endsWith(".summary.md"))).toHaveLength(2)
+  })
+
+  it("prints, before the first trial, the cost the last run of the suite predicts for the planned trials", async () => {
+    const first = await cli("run", hello, "--agent", "fake", "--out", out)
+    const last = await ctrfFile("hello")
+    await priceEveryTrial(last, 0.5)
+
+    const { stdout } = await cli("run", hello, "--agent", "fake", "--out", out, "--repeat", "2")
+
+    expect(first.stdout).not.toContain("Estimated cost")
+    expect(stdout.split("\n").slice(0, 2)).toEqual([
+      `Estimated cost: $2.00 for 4 trials, from the last run of the suite (${last})`,
+      "Running hello: 4 trials (agent fake 0.0.0, sandbox fake, isolation none)",
+    ])
   })
 
   it("--repeat 3 -j 2 writes 3 trials per variant in matrix order", async () => {
@@ -190,6 +211,11 @@ describe("proctor run", () => {
     [["run", fixture("no-default.eval.ts"), "--agent", "fake"], 'has no default export: add `export default suite("name")'],
     [["run", "suite.yaml", "--agent", "fake"], "Cannot load"],
     [["run", hello, "--agent", "fake", "--repeat", "0"], "--repeat must be a positive integer"],
+    [
+      ["run", hello, "--agent", "fake", "--quota-stop", "90"],
+      "--quota-stop must be a share of the window, above 0 and at most 1 (0.9 for 90%)",
+    ],
+    [["run", hello, "--agent", "fake", "--max-run-cost", "-5"], "--max-run-cost must be a positive amount of US dollars"],
   ])("exits 2 with an actionable message for %j", async (argv, message) => {
     const { code, stderr } = await cli(...argv, "--out", out)
 

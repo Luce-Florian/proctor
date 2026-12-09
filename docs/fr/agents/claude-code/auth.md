@@ -13,7 +13,8 @@ export CLAUDE_CODE_OAUTH_TOKEN=…   # claude setup-token
 - L'identifiant passe par une seule variable, ajoutée par l'adaptateur : l'env de la sandbox ne contient jamais les identifiants de l'hôte.
 - Le profil et la variable vont dans `results.environment.extra.agent.details`, jamais la valeur.
 - Un identifiant refusé affiche `claude refused the credential CLAUDE_CODE_OAUTH_TOKEN (profile oauth): … Fix: run \`claude setup-token\`…`, et non le conseil `/login` de la CLI.
-- Une exécution qui s'arrête sur la limite d'usage de l'identifiant n'est jamais évaluée, que la CLI la signale en erreur ou réponde le message de la limite (`num_turns: 0`) : l'essai est `other`, avec `the agent's quota is exhausted (window five_hour, resets at …): …. Wait for the reset, or run with another credential.` Une exécution qui répond malgré une fenêtre qui a refusé une requête est signalée par `quotaRejected` dans le CTRF.
+- Une exécution qui s'arrête sur la limite d'usage de l'identifiant n'est jamais évaluée, que la CLI la signale en erreur ou réponde le message de la limite (`num_turns: 0`) : l'essai est `other`, avec `the agent's quota is exhausted (window five_hour, resets at …): …. Wait for the reset, or run with another credential.` Une exécution qui répond malgré une fenêtre qui a refusé une requête est signalée par `quotaRejected` dans le CTRF. Le premier quota épuisé arrête l'exécution, voir [s'arrêter avant la fin](../../running/cli.md#s-arreter-avant-la-fin).
+- L'adaptateur lit l'utilisation de chaque fenêtre d'usage dans les `rate_limit_event` du flux : `--quota-stop` s'en sert.
 
 ## Où le jeton pourrait fuiter
 

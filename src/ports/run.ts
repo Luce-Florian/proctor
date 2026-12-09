@@ -1,4 +1,4 @@
-import type { AgentRunResult } from "./agent.ts"
+import type { AgentRunResult, QuotaLimit } from "./agent.ts"
 import type { GradeResult } from "./grader.ts"
 import type { IsolationLevel } from "./sandbox.ts"
 
@@ -7,7 +7,7 @@ import type { IsolationLevel } from "./sandbox.ts"
  * - `passed`: every grader passed.
  * - `failed`: a grader returned `passed: false`, or reported a principal criterion not met.
  * - `other`: infrastructure error or timeout, never mistaken for an evaluation failure.
- * - `skipped`: not run.
+ * - `skipped`: not run: the case is skipped, or the run stopped before it (quota, budget).
  */
 export const TRIAL_STATUSES = ["passed", "failed", "other", "skipped"] as const
 export type TrialStatus = (typeof TRIAL_STATUSES)[number]
@@ -30,6 +30,8 @@ export interface TrialResult {
   readonly agentResult?: AgentRunResult
   /** Raw transcript of the run, kept even when the run failed and there is no `agentResult`. */
   readonly transcriptPath?: string
+  /** Set when the agent or the judge hit the usage limit of its credential during the trial: the run stops after it. */
+  readonly quotaExhausted?: QuotaLimit
 }
 
 /** Host facts collected by the caller (CLI), written as-is in the report. */
@@ -70,6 +72,17 @@ export interface RunInfo {
   readonly environment: RunEnvironment
 }
 
+/**
+ * Why a run stopped starting trials before the end of its matrix; the trials it did not start are `skipped`.
+ * - `quota`: the credential's quota is exhausted, or a usage window reached the stop ratio: waiting for the reset helps.
+ * - `budget`: the run spent its budget: waiting does not help.
+ */
+export interface RunStop {
+  readonly cause: "quota" | "budget"
+  /** Said of every trial not started, e.g. `quota exhausted, resets at 2026-12-09T11:50:00.000Z`. */
+  readonly reason: string
+}
+
 /** A finished run; `trials` are in matrix order (case, then variant, then repetition). */
 export interface RunResult extends RunInfo {
   /** Epoch milliseconds. */
@@ -77,4 +90,6 @@ export interface RunResult extends RunInfo {
   readonly trials: readonly TrialResult[]
   /** Suite-level infrastructure errors that no trial carries, e.g. a failing `afterAll` or reporter. */
   readonly suiteErrors: readonly string[]
+  /** Set when the run stopped before the end of its matrix. */
+  readonly stopped?: RunStop
 }

@@ -171,7 +171,7 @@ describe("ClaudeCodeAdapter", () => {
 
     expect(result).toMatchObject({
       finalText: "ok",
-      quotaRejected: { window: "five_hour", resetsAt: new Date("2026-12-09T11:50:00.000Z") },
+      quota: { rejected: { window: "five_hour", resetsAt: new Date("2026-12-09T11:50:00.000Z") } },
     })
   })
 
@@ -180,7 +180,7 @@ describe("ClaudeCodeAdapter", () => {
 
     const result = await adapter().run(input(), ws)
 
-    expect(result).not.toHaveProperty("quotaRejected")
+    expect(result.quota?.rejected).toBeUndefined()
   })
 
   it("masks the credential in the transcript, tool outputs and final text", async () => {

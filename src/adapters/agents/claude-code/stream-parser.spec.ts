@@ -55,8 +55,32 @@ describe("stream parser", () => {
 
     expect(result).toMatchObject({
       finalText: "ok",
-      quotaRejected: { window: "five_hour", resetsAt: new Date("2026-12-09T11:50:00.000Z") },
+      quota: { rejected: { window: "five_hour", resetsAt: new Date("2026-12-09T11:50:00.000Z") } },
     })
+  })
+
+  it("reads the last utilization of every window the stream reported, allowed or not", () => {
+    const collector = new StreamCollector()
+    collector.add(
+      '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796817000,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.5,"resetsAt":1796817000},"seven_day":{"utilization":0.48,"resetsAt":1797292800}}}}',
+    )
+    collector.add(
+      '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1797292800,"rateLimitType":"seven_day","utilization":0.85,"unifiedWindows":{"five_hour":{"utilization":0.62,"resetsAt":1796817000},"seven_day":{"utilization":0.85,"resetsAt":1797292800}}}}',
+    )
+    collector.add('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"ok"}')
+
+    expect(collector.finish({ durationMs: 1 }).quota).toEqual({
+      windows: [
+        { window: "five_hour", utilization: 0.62, resetsAt: new Date("2026-12-09T11:50:00.000Z") },
+        { window: "seven_day", utilization: 0.85, resetsAt: new Date("2026-12-15T00:00:00.000Z") },
+      ],
+    })
+  })
+
+  it("reports no quota when the stream carried no rate limit event", async () => {
+    const result = (await collect("say-ok")).finish({ durationMs: 1 })
+
+    expect(result).not.toHaveProperty("quota")
   })
 
   it("leaves out a reset time that is not a number of seconds rather than reading an invalid date", () => {

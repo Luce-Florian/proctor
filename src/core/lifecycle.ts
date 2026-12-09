@@ -1,8 +1,15 @@
-import { agentSandboxAccess, type AgentAdapter, type AgentPrepareInput, type AgentRunInput, type AgentRunResult } from "../ports/agent.ts"
+import {
+  agentSandboxAccess,
+  type AgentAdapter,
+  type AgentPrepareInput,
+  type AgentRunInput,
+  type AgentRunResult,
+  type QuotaLimit,
+} from "../ports/agent.ts"
 import type { GradeContext, GradeResult, JudgeRuntime } from "../ports/grader.ts"
 import type { TrialResult, TrialStatus } from "../ports/run.ts"
 import { mergeAccess, type Sandbox, type SandboxAccess } from "../ports/sandbox.ts"
-import { asError, judgeUsageOf, step, traceOf, transcriptPathOf } from "./errors.ts"
+import { asError, judgeUsageOf, quotaExhaustedOf, step, traceOf, transcriptPathOf } from "./errors.ts"
 import { stubsFor } from "./mcp-stubs.ts"
 import type { CaseDefinition, TrialContext, VariantDefinition } from "./model.ts"
 import { withTimeout } from "./timeout.ts"
@@ -119,6 +126,17 @@ export async function runTrial(plan: TrialPlan, runtime: TrialRuntime): Promise<
 }
 
 /**
+ * A trial the run did not start because it stopped (quota, budget): `skipped` with the stop's reason. A skipped case
+ * keeps its own reason.
+ *
+ * @example
+ * stoppedTrial(plan, "quota exhausted, resets at 2026-12-09T11:50:00.000Z", Date.now()).status // "skipped"
+ */
+export function stoppedTrial(plan: TrialPlan, reason: string, at: number): TrialResult {
+  return result(plan, { status: "skipped", message: plan.testCase.skipReason ?? reason, start: at, stop: at, grades: [] })
+}
+
+/**
  * A trial that could not start, e.g. because `beforeAll` failed. A skipped case stays `skipped`.
  *
  * @example
@@ -156,11 +174,18 @@ interface Outcome {
   status: TrialStatus
   message?: string
   trace?: string
+  quotaExhausted?: QuotaLimit
 }
 
 function errorOutcome(errors: readonly Error[]): Outcome {
   const trace = traceOf(errors[0]) ?? errors[0]?.stack
-  return { status: "other", message: errors.map((e) => e.message).join("; "), ...(trace && { trace }) }
+  const quotaExhausted = errors.map(quotaExhaustedOf).find((limit) => limit !== undefined)
+  return {
+    status: "other",
+    message: errors.map((e) => e.message).join("; "),
+    ...(trace && { trace }),
+    ...(quotaExhausted && { quotaExhausted }),
+  }
 }
 
 /** A missed principal criterion fails the grade, whatever the grader said. */

@@ -1,9 +1,19 @@
 import { setTimeout as sleep } from "node:timers/promises"
-import type { AgentAdapter, AgentRunInput, AgentRunResult, ToolCall } from "../ports/agent.ts"
+import type { AgentAdapter, AgentRunInput, AgentRunResult, QuotaReading, ToolCall } from "../ports/agent.ts"
 import type { Workspace } from "../ports/workspace.ts"
 
-/** What a fake run answers: its final text, optionally with the tool calls and the transcript it reports. */
-export type FakeReply = string | { readonly finalText: string; readonly toolCalls?: readonly ToolCall[]; readonly transcriptPath?: string }
+/** What a fake run answers: its final text, optionally with what a real agent reports beside it. */
+export type FakeReply =
+  | string
+  | {
+      readonly finalText: string
+      readonly toolCalls?: readonly ToolCall[]
+      readonly transcriptPath?: string
+      /** Default 0. */
+      readonly costUsd?: number
+      /** The utilization of the credential's usage windows; a fake run reports none by default. */
+      readonly quota?: QuotaReading
+    }
 
 export interface FakeAgentOptions {
   /** Identifier reported by the adapter. Default `fake`. */
@@ -60,14 +70,15 @@ export class FakeAgentAdapter implements AgentAdapter {
       const { delayMs = 0, reply = (i: AgentRunInput) => `echo: ${i.prompt}` } = this.#options
       await sleep(typeof delayMs === "function" ? delayMs() : delayMs, undefined, { signal: input.signal })
       const answer = await reply(input, workspace)
-      const { finalText, toolCalls = [], transcriptPath } = typeof answer === "string" ? { finalText: answer } : answer
+      const { finalText, toolCalls = [], transcriptPath, costUsd = 0, quota } = typeof answer === "string" ? { finalText: answer } : answer
       return {
         finalText,
         durationMs: Date.now() - started,
         turns: 1,
         toolCalls,
-        costUsd: 0,
+        costUsd,
         ...(transcriptPath !== undefined && { transcriptPath }),
+        ...(quota && { quota }),
       }
     } finally {
       this.#inFlight -= 1

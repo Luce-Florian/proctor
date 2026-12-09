@@ -1,9 +1,11 @@
 import { isAbsolute, relative, resolve } from "node:path"
 import { exitCodeFor, type ExitCode } from "../core/exit-code.ts"
+import { buildMatrix } from "../core/matrix.ts"
 import { runSuite } from "../core/orchestrator.ts"
 import { loadSuite } from "../loaders/index.ts"
 import { ConsoleReporter, type Output } from "../reporters/console.ts"
-import { CtrfReporter } from "../reporters/ctrf.ts"
+import { ctrfDir, CtrfReporter } from "../reporters/ctrf.ts"
+import { estimateRunCost } from "./estimate.ts"
 import { hostEnvironment } from "./host.ts"
 import { agents, create, judgeAgentIdFor, lookup, reportFormats, sandboxes, sandboxIdFor, sinkOf } from "./registry.ts"
 
@@ -13,6 +15,8 @@ export interface RunCommandOptions {
   readonly auth?: string
   readonly repeat: number
   readonly concurrency: number
+  readonly quotaStop?: number
+  readonly maxRunCost?: number
   readonly case?: string[]
   readonly variant?: string[]
   readonly pluginRoot: string[]
@@ -65,12 +69,26 @@ export async function runCommand(
     )
   }
 
+  const planned = buildMatrix(definition, { repeat: options.repeat, cases: options.case, variants: options.variant })
+    .flat()
+    // A skipped case costs nothing.
+    .filter((plan) => plan.testCase.skipReason === undefined)
+    .map((plan) => ({ caseId: plan.testCase.id, variant: plan.variant.name }))
+  const estimate = await estimateRunCost(ctrfDir(outDir, definition.name), planned, agent.id)
+  if (estimate) {
+    io.stdout.write(
+      `Estimated cost: $${estimate.costUsd.toFixed(2)} for ${planned.length} trials, from the last run of the suite (${display(estimate.from, io.cwd)})\n`,
+    )
+  }
+
   const run = await runSuite(definition, {
     agent,
     sandbox,
     ...(judge && { judge }),
     repeat: options.repeat,
     concurrency: options.concurrency,
+    ...(options.quotaStop !== undefined && { quotaStop: options.quotaStop }),
+    ...(options.maxRunCost !== undefined && { maxRunCostUsd: options.maxRunCost }),
     ...(options.case && { cases: options.case }),
     ...(options.variant && { variants: options.variant }),
     host: hostEnvironment(io.cwd),

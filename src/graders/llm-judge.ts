@@ -193,8 +193,8 @@ export class Judge extends JudgeSettings<Judge> implements Grader {
         run = await this.#ask(runtime, pinned, context, attempt === 0 ? prompt : retryPrompt(prompt, problems.at(-1) ?? ""))
       } catch (error) {
         // A judge that crashed or timed out is not asked again, but what its earlier attempts cost is kept.
-        const { message } = asError(error)
-        throw new GradeError(`judge attempt ${runs.length + 1} failed: ${message}${spent()}`, trace(), usage())
+        const cause = asError(error)
+        throw new GradeError(`judge attempt ${runs.length + 1} failed: ${cause.message}${spent()}`, trace(), usage(), { cause })
       }
       runs.push(run)
       const parsed = parseAnswer(run.finalText, ids)

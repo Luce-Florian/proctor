@@ -1,4 +1,4 @@
-import type { AgentRunResult, QuotaLimit, TokenUsage, ToolCall } from "../../../ports/agent.ts"
+import type { AgentRunResult, QuotaLimit, QuotaReading, QuotaWindow, TokenUsage, ToolCall } from "../../../ports/agent.ts"
 import { parseJsonOrUndefined } from "../../../shared/text.ts"
 
 /** The `system/init` event: what the session loaded (MCP servers, plugins, tools, model). */
@@ -64,12 +64,14 @@ interface MessageEvent {
 interface RateLimitEvent {
   readonly type: "rate_limit_event"
   readonly rate_limit_info?: {
-    /** `allowed`, or `rejected` once a window refuses requests. */
+    /** `allowed`, `allowed_warning`, or `rejected` once a window refuses requests. */
     readonly status?: string
     /** The window the status is about, e.g. `five_hour`. */
     readonly rateLimitType?: unknown
     /** When that window resets, in seconds since the epoch. */
     readonly resetsAt?: unknown
+    /** Every window of the credential, by name: its utilization, from 0 to 1, and its reset time in seconds. */
+    readonly unifiedWindows?: unknown
   }
 }
 
@@ -98,6 +100,7 @@ export class StreamCollector {
   #init: InitEvent | undefined
   #result: ResultEvent | undefined
   #rejected: QuotaLimit | undefined
+  readonly #windows = new Map<string, QuotaWindow>()
   #assistantError: string | undefined
   readonly #hooks: HookEvent[] = []
   #lastText = ""
@@ -157,6 +160,7 @@ export class StreamCollector {
     const result = this.#result
     if (!result) throw new Error("the agent stream ended without a result event")
     const usage = tokenUsage(result)
+    const quota = this.#quota()
     const model = this.#init?.model ?? Object.keys(result.modelUsage ?? {})[0]
     return {
       finalText: typeof result.result === "string" ? result.result : this.#lastText,
@@ -167,19 +171,27 @@ export class StreamCollector {
       ...(result.total_cost_usd !== undefined && { costUsd: result.total_cost_usd }),
       ...(model !== undefined && { model }),
       ...(options.transcriptPath !== undefined && { transcriptPath: options.transcriptPath }),
-      ...(this.#rejected && { quotaRejected: this.#rejected }),
+      ...(quota && { quota }),
       raw: { init: this.#init, result },
     }
   }
 
   #recordRateLimit(event: RateLimitEvent) {
     const info = event.rate_limit_info
-    if (info?.status !== "rejected") return
+    if (!info) return
+    // Each event restates every window: the last reading of a window replaces the earlier ones.
+    for (const window of quotaWindows(info.unifiedWindows)) this.#windows.set(window.window, window)
+    if (info.status !== "rejected") return
+    const resetsAt = resetTime(info.resetsAt)
     this.#rejected = {
       ...(typeof info.rateLimitType === "string" && { window: info.rateLimitType }),
-      // Read from the stream as it came: a reset time that is not a number of seconds is left out, not an Invalid Date.
-      ...(Number.isFinite(info.resetsAt) && { resetsAt: new Date(Number(info.resetsAt) * 1000) }),
+      ...(resetsAt && { resetsAt }),
     }
+  }
+
+  #quota(): QuotaReading | undefined {
+    if (this.#windows.size === 0 && !this.#rejected) return undefined
+    return { windows: [...this.#windows.values()], ...(this.#rejected && { rejected: this.#rejected }) }
   }
 
   #message(event: MessageEvent) {
@@ -206,6 +218,21 @@ function parseLine(line: string): StreamEvent | undefined {
   const value = parseJsonOrUndefined(trimmed)
   return typeof value === "object" && value !== null && "type" in value ? (value as StreamEvent) : undefined
 }
+
+/** The windows of `unifiedWindows` that report a utilization; a malformed entry is left out. */
+function quotaWindows(unified: unknown): QuotaWindow[] {
+  if (typeof unified !== "object" || unified === null) return []
+  return Object.entries(unified).flatMap(([window, state]: [string, unknown]) => {
+    if (typeof state !== "object" || state === null || !("utilization" in state)) return []
+    const { utilization } = state
+    if (typeof utilization !== "number" || !Number.isFinite(utilization)) return []
+    const resetsAt = "resetsAt" in state ? resetTime(state.resetsAt) : undefined
+    return [{ window, utilization, ...(resetsAt && { resetsAt }) }]
+  })
+}
+
+/** A reset time in seconds since the epoch; one that is not a number is left out, not read as an Invalid Date. */
+const resetTime = (seconds: unknown): Date | undefined => (Number.isFinite(seconds) ? new Date(Number(seconds) * 1000) : undefined)
 
 const isInit = (event: StreamEvent): event is InitEvent => event.type === "system" && event.subtype === "init"
 

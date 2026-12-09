@@ -69,6 +69,7 @@ function toTest(trial: TrialResult): CtrfTest {
   const scores = trial.grades.flatMap((g) => (g.score === undefined ? [] : [g.score]))
   const judged = mergeJudgeUsage(trial.grades.flatMap((g) => g.judgeUsage ?? []))
   const stubCalls = agent && stubCallCounts(agent.toolCalls)
+  const rejected = agent?.quota?.rejected
   return {
     name: trialLabel(trial),
     status: trial.status,
@@ -92,7 +93,7 @@ function toTest(trial: TrialResult): CtrfTest {
       turns: agent?.turns,
       agentDurationMs: agent?.durationMs,
       transcript: trial.transcriptPath,
-      quotaRejected: agent?.quotaRejected && { ...agent.quotaRejected, resetsAt: agent.quotaRejected.resetsAt?.toISOString() },
+      quotaRejected: rejected && { ...rejected, resetsAt: rejected.resetsAt?.toISOString() },
       judgeCalls: judged?.calls,
       judgeCostUsd: judged?.costUsd,
       judgeTokens: judged?.tokens,
@@ -112,8 +113,16 @@ function toTest(trial: TrialResult): CtrfTest {
  * ctrfPath("results", run) // "results/hello/<runId>.ctrf.json"
  */
 export function ctrfPath(outDir: string, run: Pick<RunResult, "suite" | "runId">): string {
-  return join(outDir, run.suite, `${run.runId}.ctrf.json`)
+  return join(ctrfDir(outDir, run.suite), `${run.runId}.ctrf.json`)
 }
+
+/**
+ * Where {@link CtrfReporter} writes the runs of a suite.
+ *
+ * @example
+ * ctrfDir("results", "hello") // "results/hello"
+ */
+export const ctrfDir = (outDir: string, suite: string): string => join(outDir, suite)
 
 const num = z.number()
 const optionalNum = num.optional()

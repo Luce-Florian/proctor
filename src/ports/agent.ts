@@ -87,13 +87,28 @@ export interface AgentRunResult {
   readonly pluginSha?: string
   /** Path of the raw transcript, when the adapter keeps one. */
   readonly transcriptPath?: string
-  /**
-   * Set when the agent's quota refused a request during a run that still ended with an answer, e.g. a refused
-   * sub-agent: the answer may be degraded.
-   */
-  readonly quotaRejected?: QuotaLimit
+  /** What the agent reported of its credential's usage windows during the run; absent when it reported nothing. */
+  readonly quota?: QuotaReading
   /** Adapter-specific payload, never read by the core. */
   readonly raw?: unknown
+}
+
+/** The usage windows of the agent's credential, as the agent reported them during a run. */
+export interface QuotaReading {
+  /** The share of each window used, as last reported; empty when the agent reports no utilization. */
+  readonly windows: readonly QuotaWindow[]
+  /**
+   * Set when a window refused a request during a run that still ended with an answer, e.g. a refused sub-agent: the
+   * answer may be degraded.
+   */
+  readonly rejected?: QuotaLimit
+}
+
+/** One usage window of the agent's credential, and how much of it is used. */
+export interface QuotaWindow extends QuotaLimit {
+  readonly window: string
+  /** The share of the window used, from 0 to 1. */
+  readonly utilization: number
 }
 
 /** A usage window of the agent's credential that refused a request, as far as the agent reports it. */
