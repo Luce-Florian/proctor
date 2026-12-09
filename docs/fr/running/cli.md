@@ -14,7 +14,7 @@ Exécute un `*.eval.ts`, ou un thème au [format du banc bash historique](../leg
 | Option | Effet |
 |---|---|
 | `--repeat <n>` | essais par cas × variante (1 par défaut) |
-| `-j, --concurrency <n>` | essais en parallèle (1 par défaut) ; le rapport garde l'ordre de la matrice |
+| `-j, --concurrency <n>` | essais d'un même cas en parallèle (1 par défaut) ; les cas s'exécutent l'un après l'autre, le suivant démarre quand tous les essais du cas en cours sont finis ; le rapport garde l'ordre de la matrice |
 | `--case <id>` / `--variant <name>` | filtre la matrice ; répétable ou séparé par des virgules (`--case a,b`), avant ou après `<file>` |
 | `--agent <id>` | `claude-code` ou `fake` |
 | `--sandbox <id>` | `srt` par défaut (isolation `full`) ; `local-temp` sur demande (isolation `degraded`, avec un avertissement) ; `fake` par défaut avec `--agent fake`, qui vérifie une vraie sandbox quand on en donne une ([sandboxes](../sandboxes.md#verifier-la-sandbox-sans-modele)) |

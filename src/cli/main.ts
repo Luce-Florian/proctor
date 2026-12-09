@@ -61,7 +61,7 @@ export async function main(argv: readonly string[], io: CliIo = { stdout: proces
       "credential profile, as the agent defines it, e.g. oauth for claude-code (default: the first credential found)",
     )
     .option("--repeat <n>", "trials per case × variant", positiveInt("--repeat"), 1)
-    .option("-j, --concurrency <n>", "trials running at once", positiveInt("-j"), 1)
+    .option("-j, --concurrency <n>", "trials of one case running at once; cases run one after another", positiveInt("-j"), 1)
     .option("--case <ids>", "only run these cases (repeatable, comma-separated)", list)
     .option("--variant <names>", "only run these variants (repeatable, comma-separated)", list)
     .option("--plugin-root <dir>", "directory where a bare plugin name of .plugins(...) is looked up (repeatable)", repeatable, [])

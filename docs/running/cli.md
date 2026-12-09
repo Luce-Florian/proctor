@@ -14,7 +14,7 @@ Runs a `*.eval.ts`, or a theme in the [legacy bash bench format](../legacy/loade
 | Option | Effect |
 |---|---|
 | `--repeat <n>` | trials per case × variant (default 1) |
-| `-j, --concurrency <n>` | trials in parallel (default 1); the report keeps the matrix order |
+| `-j, --concurrency <n>` | trials of one case in parallel (default 1); cases run one after another, the next one starts once every trial of the current one has ended; the report keeps the matrix order |
 | `--case <id>` / `--variant <name>` | filters the matrix; repeatable or comma-separated (`--case a,b`), before or after `<file>` |
 | `--agent <id>` | `claude-code` or `fake` |
 | `--sandbox <id>` | `srt` by default (isolation `full`); `local-temp` on request (isolation `degraded`, with a warning); `fake` by default with `--agent fake`, which checks a real sandbox when one is given ([sandboxes](../sandboxes.md#checking-the-sandbox-without-a-model)) |

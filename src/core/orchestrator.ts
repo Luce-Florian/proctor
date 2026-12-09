@@ -7,7 +7,7 @@ import type { AgentInfo, HostEnvironment, RunEnvironment, SandboxInfo, RunInfo, 
 import type { Sandbox } from "../ports/sandbox.ts"
 import { asError, step } from "./errors.ts"
 import { timestampedId } from "../shared/ids.ts"
-import { abortedTrial, runTrial, type TrialRuntime } from "./lifecycle.ts"
+import { abortedTrial, runTrial, type TrialPlan, type TrialRuntime } from "./lifecycle.ts"
 import { buildMatrix } from "./matrix.ts"
 import type { SuiteDefinition, SuiteHook } from "./model.ts"
 
@@ -27,7 +27,7 @@ export interface RunOptions {
   readonly reporters?: readonly Reporter[]
   /** Trials per case × variant (`--repeat`). Default 1. */
   readonly repeat?: number
-  /** Maximum trials running at once (`-j`). Default 1. */
+  /** Maximum trials of one case running at once (`-j`); cases run one after another. Default 1. */
   readonly concurrency?: number
   /** Only run these case ids. */
   readonly cases?: readonly string[]
@@ -47,7 +47,8 @@ export interface RunOptions {
 }
 
 /**
- * Runs every trial of the matrix, `concurrency` at a time, between `beforeAll` and `afterAll`.
+ * Runs every trial of the matrix between `beforeAll` and `afterAll`, one case after another: the trials of a case run
+ * `concurrency` at a time, and the next case starts once they have all ended.
  * Trials are returned in matrix order whatever their completion order.
  * A failing `beforeAll` makes every trial `other`; a failing `afterAll` or `onTrialEnd` lands in `suiteErrors`.
  *
@@ -60,7 +61,8 @@ export async function runSuite(suite: SuiteDefinition, options: RunOptions): Pro
   if (!parsed.success) throw new Error(`Invalid run options:\n${z.prettifyError(parsed.error)}`)
   const { repeat, concurrency, cases, variants, runId = newRunId() } = parsed.data
   const { agent, sandbox, judge, reporters = [], host = {}, now = Date.now } = options
-  const plans = buildMatrix(suite, { repeat, cases, variants })
+  const plansByCase = buildMatrix(suite, { repeat, cases, variants })
+  const plans = plansByCase.flat()
   const signal = options.signal ?? new AbortController().signal
   const runtime: TrialRuntime = { agent, sandbox, now, signal, ...(judge && { judge }) }
   // The report names a judge only when a trial of the run may ask it.
@@ -99,8 +101,13 @@ export async function runSuite(suite: SuiteDefinition, options: RunOptions): Pro
     if (beforeAllError) {
       trials = await Promise.all(plans.map((plan) => report(abortedTrial(plan, beforeAllError, now()))))
     } else {
+      // A case is compared at one point in time: the next one starts once every trial of the current one has ended.
       const limit = pLimit(concurrency)
-      trials = await Promise.all(plans.map((plan) => limit(async () => report(await runTrial(plan, runtime)))))
+      const runCase = (casePlans: readonly TrialPlan[]) =>
+        Promise.all(casePlans.map((plan) => limit(async () => report(await runTrial(plan, runtime)))))
+      const byCase: TrialResult[][] = []
+      for (const casePlans of plansByCase) byCase.push(await runCase(casePlans))
+      trials = byCase.flat()
     }
   } finally {
     afterAllError = await runHooks("afterAll", suite.afterAll)

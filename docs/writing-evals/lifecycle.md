@@ -43,11 +43,11 @@ export default suite("lifecycle")
 
 ## Run
 
-A run wraps its trials between `beforeAll` and `afterAll`, each called once.
+A run wraps its trials between `beforeAll` and `afterAll`, each called once. It runs the cases one after another: the trials of a case (variants × repeats) run `-j` at a time, and the next case starts once they have all ended.
 
 ```mermaid
 flowchart LR
-    BA[beforeAll] --> T["trials<br/>-j at a time"] --> AA["afterAll<br/>always"]
+    BA[beforeAll] --> C1["case 1<br/>its trials, -j at a time"] --> C2["case 2<br/>its trials, -j at a time"] --> AA["afterAll<br/>always"]
     BA -. throws .-> X["no trial starts<br/>all other, skipped aside"] --> AA
 ```
 

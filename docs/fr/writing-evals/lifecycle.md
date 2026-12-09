@@ -43,11 +43,11 @@ export default suite("lifecycle")
 
 ## Exécution
 
-Une exécution encadre ses essais entre `beforeAll` et `afterAll`, appelés une fois chacun.
+Une exécution encadre ses essais entre `beforeAll` et `afterAll`, appelés une fois chacun. Elle exécute les cas l'un après l'autre : les essais d'un cas (variantes × répétitions) tournent `-j` à la fois, et le cas suivant démarre quand ils sont tous finis.
 
 ```mermaid
 flowchart LR
-    BA[beforeAll] --> T["essais<br/>-j à la fois"] --> AA["afterAll<br/>toujours"]
+    BA[beforeAll] --> C1["cas 1<br/>ses essais, -j à la fois"] --> C2["cas 2<br/>ses essais, -j à la fois"] --> AA["afterAll<br/>toujours"]
     BA -. lève .-> X["aucun essai ne démarre<br/>tous other, skipped à part"] --> AA
 ```
 
