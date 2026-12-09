@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { suite } from "../dsl/suite.ts"
+import { GradeError } from "../ports/grader.ts"
 import { judge } from "./llm-judge.ts"
 import { verdictIs } from "./verdict-equals.ts"
 import { fakeJudge, verdict } from "#test/graders.ts"
@@ -13,11 +14,14 @@ const review = judge()
   .criterion("offset", "Signale la pagination par offset")
   .decoy("async-suffix", "Aucun constat sur le suffixe Async")
 
+/** What a grader receives for a run that answered something to judge. */
+const withAnswer = (overrides: Parameters<typeof gradeContext>[1] = {}) => gradeContext({ finalText: "review text" }, overrides)
+
 describe("judge()", () => {
   it("asks the run's judge, never the agent under test: readonly, own sandbox, no plugin, pinned model", async () => {
     const judgeRuntime = fakeJudge(verdict(4, { "date-filter": true, offset: true, "async-suffix": true }))
 
-    await review.grade(gradeContext({ finalText: "review text" }, { judge: judgeRuntime }))
+    await review.grade(withAnswer({ judge: judgeRuntime }))
 
     expect(judgeRuntime.calls[0]).toMatchObject({
       permissions: "readonly",
@@ -40,11 +44,11 @@ describe("judge()", () => {
 
     await judge()
       .criterion("a", "A")
-      .grade(gradeContext({}, { judge: runtime }))
+      .grade(withAnswer({ judge: runtime }))
     await judge()
       .model("suite-model")
       .criterion("a", "A")
-      .grade(gradeContext({}, { judge: runtime }))
+      .grade(withAnswer({ judge: runtime }))
 
     expect(runtime.calls.map((c) => c.model)).toEqual(["cli-model", "suite-model"])
   })
@@ -53,8 +57,8 @@ describe("judge()", () => {
     const inOrder = verdict(3, { "date-filter": true, offset: false, "async-suffix": true })
     const shuffled = verdict(3, { "async-suffix": true, offset: false, "date-filter": true })
 
-    const a = await review.grade(gradeContext({}, { judge: fakeJudge(inOrder) }))
-    const b = await review.grade(gradeContext({}, { judge: fakeJudge(shuffled) }))
+    const a = await review.grade(withAnswer({ judge: fakeJudge(inOrder) }))
+    const b = await review.grade(withAnswer({ judge: fakeJudge(shuffled) }))
 
     expect(b.criteria).toEqual(a.criteria)
     expect(a).toMatchObject({ graderId: "judge", passed: true, score: 0.5 })
@@ -66,7 +70,7 @@ describe("judge()", () => {
   })
 
   it("caps a score that breaks the prompt's rules: 4 with a criterion missed, 2 with the principal missed", async () => {
-    const grade = (met: Record<string, boolean>) => review.grade(gradeContext({}, { judge: fakeJudge(verdict(5, met)) }))
+    const grade = (met: Record<string, boolean>) => review.grade(withAnswer({ judge: fakeJudge(verdict(5, met)) }))
 
     expect((await grade({ "date-filter": true, offset: false, "async-suffix": true })).score).toBe(0.75)
     expect((await grade({ "date-filter": false, offset: true, "async-suffix": true })).score).toBe(0.25)
@@ -80,7 +84,7 @@ describe("judge()", () => {
       verdict(5, { "date-filter": true, offset: true, "async-suffix": true }),
     )
 
-    const grade = await review.grade(gradeContext({}, { judge: runtime }))
+    const grade = await review.grade(withAnswer({ judge: runtime }))
 
     expect(runtime.calls).toHaveLength(3)
     expect(runtime.calls[1]?.prompt).toContain("Your previous answer was invalid (no JSON object found)")
@@ -97,7 +101,7 @@ describe("judge()", () => {
       (
         await judge()
           .criterion("a", "A")
-          .grade(gradeContext({}, { judge: fakeJudge(answer) }))
+          .grade(withAnswer({ judge: fakeJudge(answer) }))
       ).passed,
     ).toBe(true)
     expect(
@@ -105,7 +109,7 @@ describe("judge()", () => {
         await judge()
           .minScore(4)
           .criterion("a", "A")
-          .grade(gradeContext({}, { judge: fakeJudge(answer) }))
+          .grade(withAnswer({ judge: fakeJudge(answer) }))
       ).passed,
     ).toBe(false)
     expect(() => judge().minScore(0)).toThrow("minScore must be an integer from 1 to 5, got 0.")
@@ -126,10 +130,37 @@ describe("judge()", () => {
     expect(gated.usesJudge).toEqual({})
   })
 
+  it.each([
+    ["empty", ""],
+    ["made of whitespace", " \n\t "],
+  ])("throws without asking the judge when the answer to grade is %s", async (_, finalText) => {
+    const runtime = fakeJudge(verdict(5, { "date-filter": true, offset: true, "async-suffix": true }))
+
+    const grading = review.grade(gradeContext({ finalText }, { judge: runtime }))
+
+    await expect(grading).rejects.toEqual(
+      new GradeError(
+        "nothing to judge: the agent's answer is empty or whitespace only, so no judge was asked. Check an answer that may be empty with a deterministic grader, not a judge.",
+        "",
+      ),
+    )
+    expect(runtime.calls).toEqual([])
+    expect(runtime.sandbox.specs).toEqual([])
+  })
+
+  it("leaves an empty answer to its .when() gate first: closed, the criteria do not apply", async () => {
+    const gated = review.when(verdictIs("yes"))
+    const runtime = fakeJudge(verdict(5, { "date-filter": true, offset: true, "async-suffix": true }))
+
+    const grade = await gated.grade(gradeContext({ finalText: "" }, { judge: runtime }))
+
+    expect(grade).toEqual({ graderId: "judge", passed: true, criteria: [] })
+  })
+
   it("passes exactly when every criterion is met once they are all principal and minScore is 1, whatever the score", async () => {
     const all = judge().minScore(1).criterion("a", "A", { principal: true }).criterion("b", "B", { principal: true })
     const grade = async (score: number, met: Record<string, boolean>) =>
-      (await all.grade(gradeContext({}, { judge: fakeJudge(verdict(score, met)) }))).passed
+      (await all.grade(withAnswer({ judge: fakeJudge(verdict(score, met)) }))).passed
 
     expect(await grade(1, { a: true, b: true })).toBe(true)
     expect(await grade(5, { a: true, b: false })).toBe(false)
@@ -142,11 +173,11 @@ describe("judge()", () => {
 
     const unpinned = await judge()
       .criterion("a", "A")
-      .grade(gradeContext({}, { judge: runtime }))
+      .grade(withAnswer({ judge: runtime }))
     const pinned = await judge()
       .model("m")
       .criterion("a", "A")
-      .grade(gradeContext({}, { judge: runtime }))
+      .grade(withAnswer({ judge: runtime }))
 
     expect(runtime.calls[0]?.model).toBeUndefined()
     expect(unpinned.judgeUsage?.model).toBe("unpinned (default-model)")
@@ -173,12 +204,12 @@ describe("judge()", () => {
       judge()
         .diff(join(dir, "missing.diff"))
         .criterion("a", "A")
-        .grade(gradeContext({}, { judge: runtime })),
+        .grade(withAnswer({ judge: runtime })),
     ).rejects.toThrow("judge() cannot read its diff")
   })
 
   it("says how to get a judge when the run has none, and rejects a duplicate id", async () => {
-    await expect(review.grade(gradeContext({}))).rejects.toThrow("judge() needs a judge agent: run with --judge-agent <id>")
+    await expect(review.grade(withAnswer())).rejects.toThrow("judge() needs a judge agent: run with --judge-agent <id>")
     expect(() => review.criterion("offset", "again")).toThrow('judge() criterion "offset" is declared twice.')
   })
 
@@ -188,7 +219,7 @@ describe("judge()", () => {
 
     await judge()
       .criterion("a", "A")
-      .grade(gradeContext({}, { judge: runtime, signal: interrupt.signal }))
+      .grade(withAnswer({ judge: runtime, signal: interrupt.signal }))
     interrupt.abort()
 
     expect(runtime.calls[0]?.signal.aborted).toBe(true)

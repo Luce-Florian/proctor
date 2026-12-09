@@ -23,7 +23,9 @@ export default suite("review")
 ```mermaid
 flowchart TD
     W{".when() gate<br/>on the run?"} -->|closed| NA["passed, no criteria<br/>no call"]
-    W -->|"open, or no gate"| J["judge run: fresh workspace<br/>readonly, no plugin, no MCP"]
+    W -->|"open, or no gate"| E{"answer empty<br/>or whitespace?"}
+    E -->|yes| EO["GradeError<br/>trial other, no call"]
+    E -->|no| J["judge run: fresh workspace<br/>readonly, no plugin, no MCP"]
     J -->|"throws: timeout, crash"| O["GradeError<br/>trial other, cost kept"]
     J --> V{"valid JSON,<br/>each id once?"}
     V -->|"no, attempt 1 or 2"| R["retry prompt<br/>+ the problem"] --> J
@@ -70,6 +72,7 @@ Answer ONLY with {"score": <1-5>, "criteria": [{"id": "…", "met": true, "why":
 | Answer | `{"score": 1-5, "criteria": [{"id", "met", "why"}]}` validated by zod, each id exactly once, no unknown id; fences and surrounding text tolerated | an invented or forgotten id triggers a retry, instead of a wrong match |
 | Matching | by `id` | the order of the answer does not matter; decoys are counted by id |
 | Score | the judge's, bounded by the rules of its prompt: ≤ 4 if a criterion is missed, ≤ 2 if the principal is missed. All criteria principal and `.minScore(1)`: the judge passes iff all are met, whatever the score | a 5 with 3 missed criteria was seen live |
+| Empty answer | an answer that is empty or whitespace only throws a `GradeError` after the gate, before any call: the trial is `other` | a judge asked about nothing misses every criterion that expects a finding, and costs a call; an answer that must be empty is checked by a deterministic grader |
 | Retries | 1 attempt + 2 retries, see the diagram; raw answers in the trial's `trace` | an unreadable answer is an infra error, not an eval failure |
 | Cost | `judgeUsage` of the `GradeResult`: calls (retries included), cost, tokens, model, transcripts; `tests[].extra.judge*` and `aggregates.judge` in the CTRF | kept apart from the agent's `costUsd` |
 | `limits()` and the judge | the judge is **not** counted in `maxCostUsd` | the limit applies to what is measured; a planned campaign-wide budget (`--max-cost-usd`) will count both |
