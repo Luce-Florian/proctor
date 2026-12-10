@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/Luce-Florian/proctor/compare/v0.3.0...v0.4.0) (2026-12-10)
+
+
+### Features
+
+* a run loses nothing when it stops early ([#47](https://github.com/Luce-Florian/proctor/issues/47)) ([f47517b](https://github.com/Luce-Florian/proctor/commit/f47517bd989f03e01d53a433c90716c23dd87ec3))
+
 ## [0.3.0](https://github.com/Luce-Florian/proctor/compare/v0.2.1...v0.3.0) (2026-11-12)
 
 
