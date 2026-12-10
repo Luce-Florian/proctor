@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/Luce-Florian/proctor/compare/v0.4.0...v0.4.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* publish the 0.4.0 changes on npm ([#51](https://github.com/Luce-Florian/proctor/issues/51)) ([f1877a3](https://github.com/Luce-Florian/proctor/commit/f1877a372c19c431839b4f3edfd28337a8e146ef))
+
 ## [0.4.0](https://github.com/Luce-Florian/proctor/compare/v0.3.0...v0.4.0) (2026-12-10)
 
 
