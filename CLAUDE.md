@@ -46,6 +46,7 @@ The rule that carries everything else: `core/` and `ports/` know no agent, no sa
 
 ```sh
 npm run check     # format:check + lint + typecheck + test: green before any review
+npm run check:static # format:check + lint + typecheck, run by the pre-commit hook
 npm test          # vitest, no network or credential: unit and behavior projects
 npm run test:unit # specs next to the sources; test:behavior for test/
 npm run lint      # import boundaries + type-aware rules

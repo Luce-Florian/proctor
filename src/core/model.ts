@@ -121,7 +121,7 @@ const caseSchema = z
     skipReason: z.string().optional(),
   })
   .refine((c) => c.skipReason !== undefined || c.graders.length > 0, {
-    message: 'Case has no expectation: add .expect(...), e.g. .expect(regex("says-hello", /hello/i))',
+    error: 'Case has no expectation: add .expect(...), e.g. .expect(regex("says-hello", /hello/i))',
     path: ["graders"],
   })
 

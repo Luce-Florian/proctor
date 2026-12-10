@@ -20,12 +20,15 @@ You need Node.js >= 22.12 and npm.
 ```sh
 git clone https://github.com/<you>/proctor.git
 cd proctor
-npm ci
+npm ci          # also installs the pre-commit hook
 npm run check   # format:check + lint + typecheck + all tests
 ```
 
+The pre-commit hook runs `npm run check:static` (format, lint, typecheck: a few seconds) and refuses the commit if it fails. Fix with `npm run format` or by hand, then commit again.
+
 | Script                      | What it runs                                                                      |
 | --------------------------- | --------------------------------------------------------------------------------- |
+| `npm run check:static`      | format:check + lint + typecheck, run by the pre-commit hook                       |
 | `npm run test:unit`         | specs `src/**/*.spec.ts`, next to their module                                    |
 | `npm run test:behavior`     | `test/**/*.test.ts`: the package as a user drives it (DSL, `runSuite`, CLI, docs) |
 | `npm run test:architecture` | `test/architecture.test.ts`: the import boundaries between layers                 |
