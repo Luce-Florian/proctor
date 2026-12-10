@@ -33,7 +33,16 @@ describe("HTML report", () => {
     expect(html).toContain('<span class="crit-id">c01</span><span class="tag principal">principal</span>')
     expect(html).toContain('<span class="tag">decoy</span>')
     expect(html).toContain('<span class="cell na" title="not graded">—</span>')
-    expect(html).toContain("1 trial with an infrastructure error, left out of the means")
+  })
+
+  it("compares the complete cases only, and lists the others apart with their status", () => {
+    expect(html).toContain("<h2>review</h2>")
+    expect(html).not.toContain("<h2>flaky</h2>")
+    expect(html).toContain('<span class="msg">Cases: 1 complete, 1 partial</span>')
+    expect(html).toContain("<h2>Cases not compared</h2>")
+    expect(html).toMatch(
+      /<td class="mono">flaky<\/td>\s*<td><span class="pill other">partial<\/span><\/td>\s*<td class="r mono num">1\/2<\/td>/,
+    )
   })
 
   it("escapes everything that comes from the run", () => {

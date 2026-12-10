@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { mcpStub, runSuite, suite, regex } from "@fluce/proctor"
+import { ConsoleReporter, mcpStub, regex, renderHtml, renderMarkdown, runSuite, suite, toCtrf } from "@fluce/proctor"
+import { ctrfErrors } from "#test/ctrf-schema.ts"
 import { ClaudeCodeAdapter } from "../src/adapters/agents/claude-code/adapter.ts"
-import { fakeClaude, fakeWorkspace, oauth } from "#test/adapters.ts"
+import { fakeClaude, fakeWorkspace, givenSandbox, oauth } from "#test/adapters.ts"
+
+const QUOTA_NOTE = "the agent's quota refused a request during the run (window five_hour): its answer may be degraded"
 
 describe("ClaudeCodeAdapter", () => {
   const adapter = (options: { transcriptsDir?: string } = {}) => new ClaudeCodeAdapter({ credential: oauth, bin: fakeClaude, ...options })
@@ -12,13 +15,49 @@ describe("ClaudeCodeAdapter", () => {
       .variant("v", (v) => v.prompt("hi"))
       .case("c", (c) => c.expect(regex("any", /./)))
       .toDefinition()
-    const sandbox = { id: "given", isolation: "full" as const, create: async () => ws, destroy: async () => undefined }
 
-    const run = await runSuite(definition, { agent: adapter(), sandbox })
+    const run = await runSuite(definition, { agent: adapter(), sandbox: givenSandbox(ws) })
 
     expect(run.trials[0]).toMatchObject({ status: "other" })
     expect(run.trials[0]?.message).toContain("isolation probe: the session loaded what the variant did not declare")
     expect(run.trials[0]?.message).toContain("mcp__claude_ai_Gmail__send_message")
+  })
+
+  it("never grades a run that ended on a usage limit: the trial is other and says the quota is exhausted", async () => {
+    const ws = await fakeWorkspace("usage-limit-local-command")
+    const definition = suite("quota")
+      .variant("v", (v) => v.prompt("/review"))
+      .case("c", (c) => c.expect(regex("any", /./)))
+      .toDefinition()
+
+    const run = await runSuite(definition, { agent: adapter(), sandbox: givenSandbox(ws) })
+
+    expect(run.trials[0]).toMatchObject({
+      status: "other",
+      grades: [],
+      message:
+        "agent run failed: the agent's quota is exhausted (window five_hour, resets at 2026-12-09T11:50:00.000Z): " +
+        "You've hit your individual spend limit · ask your admin to raise it at … · your 5-hour limit resets 12:50pm (Europe/Paris). " +
+        "Wait for the reset, or run with another credential.",
+    })
+  })
+
+  it("reports an answer given after the quota refused a request: CTRF, console, markdown and HTML", async () => {
+    const ws = await fakeWorkspace("rejected-then-answered")
+    const definition = suite("quota")
+      .variant("v", (v) => v.prompt("say ok"))
+      .case("c", (c) => c.expect(regex("ok", /ok/)))
+      .toDefinition()
+    const printed: string[] = []
+    const reporters = [new ConsoleReporter({ write: (line: string) => printed.push(line) })]
+
+    const report = toCtrf(await runSuite(definition, { agent: adapter(), sandbox: givenSandbox(ws), reporters }), { toolVersion: "0" })
+
+    expect(report.results.tests[0]?.extra?.quotaRejected).toEqual({ window: "five_hour", resetsAt: "2026-12-09T11:50:00.000Z" })
+    expect(ctrfErrors(report)).toEqual([])
+    expect(printed).toContain(`      note: ${QUOTA_NOTE}\n`)
+    expect(renderMarkdown(report)).toContain(`**Quota refused a request:** c [v] #1: ${QUOTA_NOTE}\n`)
+    expect(renderHtml(report)).toContain(`<b>Quota refused a request:</b> c [v] #1: ${QUOTA_NOTE.replace("'", "&#39;")}</p>`)
   })
 
   /**
@@ -40,9 +79,8 @@ describe("ClaudeCodeAdapter", () => {
           .expect(regex("answers", /no blocker/)),
       )
       .toDefinition()
-    const sandbox = { id: "given", isolation: "full" as const, create: async () => ws, destroy: async () => undefined }
 
-    const run = await runSuite(definition, { agent: adapter(), sandbox })
+    const run = await runSuite(definition, { agent: adapter(), sandbox: givenSandbox(ws) })
 
     expect(run.trials[0]?.agentResult?.toolCalls[0]?.mcp).toEqual({ server: "pgsql", tool: "get_object_details", answeredBy: "case" })
   })

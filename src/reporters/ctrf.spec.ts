@@ -7,6 +7,7 @@ import { suite } from "../dsl/suite.ts"
 import { regex } from "../graders/regex.ts"
 import { AgentRunError } from "../ports/agent.ts"
 import { CtrfReporter, ctrfPath, toCtrf } from "./ctrf.ts"
+import type { RunInfo } from "../ports/run.ts"
 import type { CtrfReport } from "./ctrf-types.ts"
 import { ctrfErrors } from "#test/ctrf-schema.ts"
 import { tempDir } from "#test/helpers.ts"
@@ -53,6 +54,16 @@ describe("toCtrf", () => {
     expect(report.results.tests[2]?.trace).toMatch(/Error: agent crashed/)
   })
 
+  it("says why a skipped trial did not run, and the status of each case", () => {
+    expect(report.results.tests[3]).toMatchObject({ status: "skipped", message: "not ready", extra: { skipCause: "case-skipped" } })
+    expect(report.results.extra?.cases).toEqual([
+      { caseId: "passes", status: "complete", trials: 1, verdicts: 1 },
+      { caseId: "fails", status: "complete", trials: 1, verdicts: 1 },
+      { caseId: "crashes", status: "partial", trials: 1, verdicts: 0, reason: expect.stringContaining("agent crashed") },
+      { caseId: "later", status: "skipped", trials: 1, verdicts: 0, reason: "not ready" },
+    ])
+  })
+
   it("points a failed run at the transcript the agent kept", () => {
     expect(report.results.tests[2]?.extra?.transcript).toBe("results/transcripts/crash.jsonl")
   })
@@ -85,6 +96,45 @@ describe("toCtrf", () => {
 })
 
 describe("CtrfReporter", () => {
+  const info: RunInfo = run
+  const written = async (outDir: string): Promise<CtrfReport> => JSON.parse(await readFile(ctrfPath(outDir, run), "utf8")) as CtrfReport
+  const statuses = (report: CtrfReport) => report.results.tests.map((t) => [t.name, t.status, t.message])
+
+  it("writes the CTRF as soon as the run starts, every planned trial skipped, not run", async () => {
+    const outDir = await tempDir()
+
+    await new CtrfReporter({ outDir, toolVersion: "0.1.0" }).onRunStart(info)
+
+    const report = await written(outDir)
+    expect(ctrfErrors(report)).toEqual([])
+    expect(report.results.tests.map((t) => [t.name, t.status, t.message, t.extra?.skipCause])).toEqual(
+      run.trials.map((t) => [`${t.caseId} [baseline] #1`, "skipped", "not run", "not-run"]),
+    )
+  })
+
+  it("rewrites the CTRF as each trial ends, the ones that did not end still not run", async () => {
+    const outDir = await tempDir()
+    const reporter = new CtrfReporter({ outDir, toolVersion: "0.1.0" })
+    await reporter.onRunStart(info)
+
+    for (const trial of run.trials.slice(0, 1)) await reporter.onTrialEnd(trial)
+
+    const report = await written(outDir)
+    expect(ctrfErrors(report)).toEqual([])
+    expect(statuses(report)).toEqual([
+      ["passes [baseline] #1", "passed", undefined],
+      ["fails [baseline] #1", "skipped", "not run"],
+      ["crashes [baseline] #1", "skipped", "not run"],
+      ["later [baseline] #1", "skipped", "not run"],
+    ])
+    expect(report.results.extra?.cases).toMatchObject([
+      { status: "complete" },
+      { status: "not-run" },
+      { status: "not-run" },
+      { status: "not-run" },
+    ])
+  })
+
   it("writes results/<suite>/<runId>.ctrf.json, hands it to sinks and lists the files written", async () => {
     const outDir = await tempDir()
     const file = join(outDir, "mixed", "run-42.ctrf.json")

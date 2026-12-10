@@ -26,6 +26,19 @@ const positiveInt = (flag: string) => (value: string) => {
   return n
 }
 
+const ratio = (flag: string) => (value: string) => {
+  const n = Number(value)
+  if (!(n > 0 && n <= 1))
+    throw new InvalidArgumentError(`${flag} must be a share of the window, above 0 and at most 1 (0.9 for 90%), got "${value}".`)
+  return n
+}
+
+const positiveUsd = (flag: string) => (value: string) => {
+  const n = Number(value)
+  if (!(Number.isFinite(n) && n > 0)) throw new InvalidArgumentError(`${flag} must be a positive amount of US dollars, got "${value}".`)
+  return n
+}
+
 /** Repeatable, comma-separated list option: `--case a --case b,c`. Not variadic, so it never eats `<file>`. */
 const list = (value: string, previous: string[] = []) => [...previous, ...value.split(",").filter(Boolean)]
 
@@ -37,7 +50,8 @@ const repeatable = (value: string, previous: string[]) => [...previous, value]
 
 /**
  * Parses `argv` (without `node` and the script) and runs the command.
- * Returns the exit code: 0 all passed, 1 an evaluation failed, 2 an infrastructure or usage error.
+ * Returns the exit code: 0 all passed, 1 an evaluation failed, 2 an infrastructure or usage error, 3 the run stopped on the
+ * agent's quota, 4 the run stopped on its budget.
  *
  * @example
  * process.exitCode = await main(process.argv.slice(2))
@@ -61,7 +75,13 @@ export async function main(argv: readonly string[], io: CliIo = { stdout: proces
       "credential profile, as the agent defines it, e.g. oauth for claude-code (default: the first credential found)",
     )
     .option("--repeat <n>", "trials per case × variant", positiveInt("--repeat"), 1)
-    .option("-j, --concurrency <n>", "trials running at once", positiveInt("-j"), 1)
+    .option("-j, --concurrency <n>", "trials of one case running at once; cases run one after another", positiveInt("-j"), 1)
+    .option("--quota-stop <ratio>", "start no trial once a usage window of the agent reaches this share, e.g. 0.9", ratio("--quota-stop"))
+    .option(
+      "--max-run-cost <usd>",
+      "start no trial once the agent and the judge have spent this many US dollars",
+      positiveUsd("--max-run-cost"),
+    )
     .option("--case <ids>", "only run these cases (repeatable, comma-separated)", list)
     .option("--variant <names>", "only run these variants (repeatable, comma-separated)", list)
     .option("--plugin-root <dir>", "directory where a bare plugin name of .plugins(...) is looked up (repeatable)", repeatable, [])

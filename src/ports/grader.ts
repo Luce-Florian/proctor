@@ -136,7 +136,9 @@ export class GradeError extends Error {
     readonly trace: string,
     /** What the judge calls made before the failure cost: the trial reports it even without a verdict. */
     readonly judgeUsage?: JudgeUsage,
+    /** `cause`: the judge run's own error, e.g. its exhausted quota, which stops the run like the agent's. */
+    options?: ErrorOptions,
   ) {
-    super(message)
+    super(message, options)
   }
 }

@@ -4,7 +4,14 @@ import { basename, delimiter, dirname, join } from "node:path"
 import { finished } from "node:stream/promises"
 import { realPath } from "../../../shared/fs.ts"
 import { timestampedId } from "../../../shared/ids.ts"
-import { AgentRunError, type AgentAdapter, type AgentPrepareInput, type AgentRunInput, type AgentRunResult } from "../../../ports/agent.ts"
+import {
+  AgentRunError,
+  QuotaExhaustedError,
+  type AgentAdapter,
+  type AgentPrepareInput,
+  type AgentRunInput,
+  type AgentRunResult,
+} from "../../../ports/agent.ts"
 import type { SandboxAccess } from "../../../ports/sandbox.ts"
 import type { Workspace } from "../../../ports/workspace.ts"
 import type { Credential } from "../../../auth/credential-resolver.ts"
@@ -205,6 +212,9 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       if (!stream.init) throw new Error(`claude exited with ${exit.code} before its init event${stderr}. ${NO_INIT_HINT}`)
       const result = stream.result
       if (!result) throw new Error(`claude exited with ${exit.code} without a result event${stderr}: it died mid-run, see the transcript.`)
+      // Before is_error: half of the runs that end on a usage limit are not flagged as errors, and answer its message.
+      const { usageLimit } = stream
+      if (usageLimit) throw new QuotaExhaustedError(usageLimit, result.result ?? redact(exit.stderr))
       if (result.is_error) throw new Error(this.#errorMessage(result, redact(exit.stderr)))
       const run = stream.finish({ durationMs: Date.now() - started, ...(transcriptPath && { transcriptPath }) })
       const stubEntries = prepared.stubs.map((stub) => stub.entry)

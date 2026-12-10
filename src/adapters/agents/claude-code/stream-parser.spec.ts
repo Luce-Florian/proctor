@@ -32,6 +32,65 @@ describe("stream parser", () => {
     ])
   })
 
+  it.each(["usage-limit-api-error", "usage-limit-local-command"])(
+    "reads the window a run that ended on a usage limit hit (%s)",
+    async (name) => {
+      const collector = await collect(name)
+
+      expect(collector.usageLimit).toEqual({ window: "five_hour", resetsAt: new Date("2026-12-09T11:50:00.000Z") })
+    },
+  )
+
+  it.each(["rejected-then-answered", "say-ok", "not-logged-in"])(
+    "sees no usage limit at the end of a run that answered or failed otherwise (%s)",
+    async (name) => {
+      const collector = await collect(name)
+
+      expect(collector.usageLimit).toBeUndefined()
+    },
+  )
+
+  it("flags a run whose quota refused a request before it answered", async () => {
+    const result = (await collect("rejected-then-answered")).finish({ durationMs: 1 })
+
+    expect(result).toMatchObject({
+      finalText: "ok",
+      quota: { rejected: { window: "five_hour", resetsAt: new Date("2026-12-09T11:50:00.000Z") } },
+    })
+  })
+
+  it("reads the last utilization of every window the stream reported, allowed or not", () => {
+    const collector = new StreamCollector()
+    collector.add(
+      '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796817000,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.5,"resetsAt":1796817000},"seven_day":{"utilization":0.48,"resetsAt":1797292800}}}}',
+    )
+    collector.add(
+      '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1797292800,"rateLimitType":"seven_day","utilization":0.85,"unifiedWindows":{"five_hour":{"utilization":0.62,"resetsAt":1796817000},"seven_day":{"utilization":0.85,"resetsAt":1797292800}}}}',
+    )
+    collector.add('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"ok"}')
+
+    expect(collector.finish({ durationMs: 1 }).quota).toEqual({
+      windows: [
+        { window: "five_hour", utilization: 0.62, resetsAt: new Date("2026-12-09T11:50:00.000Z") },
+        { window: "seven_day", utilization: 0.85, resetsAt: new Date("2026-12-15T00:00:00.000Z") },
+      ],
+    })
+  })
+
+  it("reports no quota when the stream carried no rate limit event", async () => {
+    const result = (await collect("say-ok")).finish({ durationMs: 1 })
+
+    expect(result).not.toHaveProperty("quota")
+  })
+
+  it("leaves out a reset time that is not a number of seconds rather than reading an invalid date", () => {
+    const collector = new StreamCollector()
+    collector.add('{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":"soon","rateLimitType":"five_hour"}}')
+    collector.add('{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"You\'ve hit your limit"}')
+
+    expect(collector.usageLimit).toEqual({ window: "five_hour" })
+  })
+
   it("ignores lines that are not JSON and throws when the result never came", () => {
     const collector = new StreamCollector()
     expect(collector.add("warning: something")).toBeUndefined()

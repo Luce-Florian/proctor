@@ -25,6 +25,24 @@ describe("judge()", () => {
     expect(trial?.trace).toContain('{"verdict": "ok"}')
   })
 
+  it("makes the trial other, without asking the judge, when the agent's answer is empty", async () => {
+    const runtime = fakeJudge(verdict(5, { a: true }))
+    const definition = suite("s")
+      .variant("v", (v) => v.prompt("p"))
+      .case("c", (c) => c.expect(judge().criterion("a", "A")))
+      .toDefinition()
+    const agent = new FakeAgentAdapter({ reply: () => "" })
+
+    const run = await runSuite(definition, { agent, sandbox: new FakeSandbox(), judge: runtime })
+
+    expect(runtime.calls).toEqual([])
+    expect(run.trials[0]).toMatchObject({
+      status: "other",
+      message:
+        "grader judge failed: nothing to judge: the agent's answer is empty or whitespace only, so no judge was asked. Check an answer that may be empty with a deterministic grader, not a judge.",
+    })
+  })
+
   it("keeps what the attempts cost when the judge run itself fails, without asking again", async () => {
     const runtime = fakeJudge("not json")
     const run = runtime.agent.run.bind(runtime.agent)

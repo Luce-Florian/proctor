@@ -21,6 +21,9 @@ import { JUDGE_SCORE, judgePrompt, parseAnswer, retryPrompt, toUnitScore, type J
 const JUDGE_TIMEOUT_MS = 5 * 60_000
 /** Attempts after an invalid answer: 1 attempt + 2 retries, 3 in all, then the trial is `other`. */
 export const JUDGE_RETRIES = 2
+/** Why an empty answer is never judged: an answer that must be empty is a deterministic check. */
+const EMPTY_ANSWER =
+  "nothing to judge: the agent's answer is empty or whitespace only, so no judge was asked. Check an answer that may be empty with a deterministic grader, not a judge."
 
 interface JudgeState {
   readonly criteria: readonly JudgeCriterion[]
@@ -146,6 +149,8 @@ export class JudgeBuilder extends JudgeSettings<JudgeBuilder> {
  *   The score is capped by the prompt's own rules, see {@link coherentScore}. With every criterion principal and
  *   `.minScore(1)`, it passes exactly when every criterion is met.
  * - With `.when(predicate)`, a run the predicate rejects is not judged: the grade passes with no criterion.
+ * - An answer that is empty or whitespace only is never judged: the grade throws a {@link GradeError}, the trial is
+ *   `other`, and no judge is asked. Check an answer that may be empty with a deterministic grader.
  * - Its cost and tokens are reported apart from the agent's (`judgeUsage`).
  */
 export class Judge extends JudgeSettings<Judge> implements Grader {
@@ -166,6 +171,7 @@ export class Judge extends JudgeSettings<Judge> implements Grader {
     const { criteria, minScore, diff, when } = this.state
     // Not applicable: the criteria are left out rather than counted as met, and nothing is spent.
     if (when && !when(context.result)) return { graderId: this.id, passed: true, criteria: [] }
+    if (context.result.finalText.trim() === "") throw new GradeError(EMPTY_ANSWER, "")
     const runtime = context.judge
     if (!runtime)
       throw new Error("judge() needs a judge agent: run with --judge-agent <id> (default claude-code), or pass runSuite({ judge }).")
@@ -187,8 +193,8 @@ export class Judge extends JudgeSettings<Judge> implements Grader {
         run = await this.#ask(runtime, pinned, context, attempt === 0 ? prompt : retryPrompt(prompt, problems.at(-1) ?? ""))
       } catch (error) {
         // A judge that crashed or timed out is not asked again, but what its earlier attempts cost is kept.
-        const { message } = asError(error)
-        throw new GradeError(`judge attempt ${runs.length + 1} failed: ${message}${spent()}`, trace(), usage())
+        const cause = asError(error)
+        throw new GradeError(`judge attempt ${runs.length + 1} failed: ${cause.message}${spent()}`, trace(), usage(), { cause })
       }
       runs.push(run)
       const parsed = parseAnswer(run.finalText, ids)

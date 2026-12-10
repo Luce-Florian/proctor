@@ -11,7 +11,7 @@ describe("aggregate", () => {
     expect(stat([])).toBeUndefined()
   })
 
-  it("aggregates each case × variant over its graded trials, infra errors left out", () => {
+  it("aggregates each case × variant of the complete cases only", () => {
     const { aggregates } = aggregate(tests)
     const [baseline, withSdlc] = aggregates.groups
 
@@ -27,7 +27,8 @@ describe("aggregate", () => {
     expect(baseline?.criteria).toMatchObject({ mean: 0.5, n: 2 }) // 2/3 and 1/3
     expect(baseline?.decoys).toMatchObject({ mean: 0.5, n: 2 })
     expect(baseline?.costUsd?.mean).toBeCloseTo(0.4)
-    expect(withSdlc).toMatchObject({ trials: 2, passed: 1, other: 1, criteria: { mean: 1, n: 1 } })
+    expect(withSdlc).toMatchObject({ trials: 1, passed: 1, criteria: { mean: 1, n: 1 } })
+    expect(aggregates.groups).toHaveLength(2)
     expect(aggregates.judge.calls).toBe(4)
     expect(aggregates.judge.costUsd).toBeCloseTo(0.2)
   })
@@ -39,19 +40,25 @@ describe("aggregate", () => {
     expect(baseline?.durationMs).toMatchObject({ mean: 1500, n: 2 })
     expect(withSdlc?.durationMs).toMatchObject({ mean: 1000, n: 1 })
     expect(noPrincipal?.principal).toBeUndefined()
-    expect(aggregate([trial("baseline", 1, [], {}, "other")]).aggregates.groups[0]?.durationMs).toBeUndefined()
   })
 
-  it("leaves the pass rate delta out when a side has no graded trial, instead of a false ±100 pts", () => {
+  it("gives each case its status, and compares the variants only where every trial has a verdict", () => {
+    const { cases, ablation } = aggregate(tests)
+
+    expect(cases).toEqual([
+      { caseId: "review", status: "complete", trials: 3, verdicts: 3 },
+      { caseId: "flaky", status: "partial", trials: 2, verdicts: 1, reason: "agent run failed: crash" },
+    ])
+    expect(ablation.map((a) => a.caseId)).toEqual(["review"])
+  })
+
+  it("compares no variant of a case whose baseline has no verdict, instead of a false ±100 pts", () => {
     const allOther = [trial("baseline", 1, [], {}, "other"), trial("with-sdlc", 1, [true], {}, "passed")]
 
-    const [ablation] = aggregate(allOther).ablation
+    const { aggregates, ablation, cases } = aggregate(allOther)
 
-    expect(ablation).toBeDefined()
-    expect(ablation?.passRate).toBeUndefined()
-    expect(renderMarkdown({ ...report, results: { ...report.results, tests: allOther } })).toContain(
-      "| review | with-sdlc | — | — | — | — |",
-    )
+    expect([aggregates.groups, ablation]).toEqual([[], []])
+    expect(cases).toMatchObject([{ caseId: "review", status: "partial" }])
   })
 
   it("counts a criterion left out by a closed gate neither as met nor as missed: one denominator per trial", () => {

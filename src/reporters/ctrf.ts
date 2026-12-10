@@ -3,12 +3,13 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import { countByStatus, trialLabel } from "../core/trial-summary.ts"
+import type { QuotaLimit } from "../ports/agent.ts"
 import type { Reporter } from "../ports/reporter.ts"
-import type { RunResult, TrialResult } from "../ports/run.ts"
+import { SKIP_CAUSES, STOP_CAUSES, type PlannedTrial, type RunInfo, type RunResult, type TrialResult } from "../ports/run.ts"
 import { mergeJudgeUsage } from "../ports/grader.ts"
 import { aggregate } from "./aggregates.ts"
-import type { CtrfReport, CtrfTest } from "./ctrf-types.ts"
-import { writeTextFile } from "./files.ts"
+import type { CtrfQuotaLimit, CtrfReport, CtrfRunExtra, CtrfTest } from "./ctrf-types.ts"
+import { writeTextFileAtomically } from "./files.ts"
 import { stubCallCounts } from "./mcp-stub-calls.ts"
 
 /** CTRF specification version the documents conform to (the official examples use `1.0.0`). */
@@ -58,7 +59,11 @@ export function toCtrf(run: RunResult, options: CtrfOptions): CtrfReport {
         ...(host.osRelease && { osRelease: host.osRelease }),
         extra: { agent, sandbox: { id: sandbox.id }, isolation: sandbox.isolation, ...(judge && { judge }) },
       },
-      extra: { ...aggregate(tests, options.baseline), ...(run.suiteErrors.length > 0 && { suiteErrors: run.suiteErrors }) },
+      extra: {
+        ...aggregate(tests, options.baseline),
+        ...(run.suiteErrors.length > 0 && { suiteErrors: run.suiteErrors }),
+        ...(run.stopped && { stopped: run.stopped }),
+      } satisfies CtrfRunExtra,
     },
   }
 }
@@ -92,6 +97,9 @@ function toTest(trial: TrialResult): CtrfTest {
       turns: agent?.turns,
       agentDurationMs: agent?.durationMs,
       transcript: trial.transcriptPath,
+      quotaRejected: quotaLimit(agent?.quota?.rejected),
+      quotaExhausted: quotaLimit(trial.quotaExhausted),
+      skipCause: trial.skipCause,
       judgeCalls: judged?.calls,
       judgeCostUsd: judged?.costUsd,
       judgeTokens: judged?.tokens,
@@ -104,6 +112,37 @@ function toTest(trial: TrialResult): CtrfTest {
   }
 }
 
+const quotaLimit = (limit: QuotaLimit | undefined): CtrfQuotaLimit | undefined =>
+  limit && {
+    ...(limit.window !== undefined && { window: limit.window }),
+    ...(limit.resetsAt && { resetsAt: limit.resetsAt.toISOString() }),
+  }
+
+/** Said of a planned trial that had not ended when its report was written: the run was killed, or is still running. */
+export const NOT_RUN = "not run"
+
+/**
+ * The run as far as it went: every trial that ended, and each planned trial that did not as `skipped`, `not run`.
+ *
+ * @example
+ * toCtrf(runSoFar(info, endedTrials), { toolVersion }) // valid CTRF of a run still in progress, or killed
+ */
+export function runSoFar(info: RunInfo, ended: readonly TrialResult[]): RunResult {
+  const byLabel = new Map(ended.map((trial) => [trialLabel(trial), trial]))
+  const notRun = (planned: PlannedTrial): TrialResult => ({
+    suite: info.suite,
+    ...planned,
+    status: "skipped",
+    message: NOT_RUN,
+    skipCause: "not-run",
+    start: info.start,
+    stop: info.start,
+    grades: [],
+  })
+  const trials = info.planned.map((planned) => byLabel.get(trialLabel(planned)) ?? notRun(planned))
+  return { ...info, stop: Math.max(info.start, ...ended.map((trial) => trial.stop)), trials, suiteErrors: [] }
+}
+
 /**
  * Where {@link CtrfReporter} writes a run.
  *
@@ -111,11 +150,20 @@ function toTest(trial: TrialResult): CtrfTest {
  * ctrfPath("results", run) // "results/hello/<runId>.ctrf.json"
  */
 export function ctrfPath(outDir: string, run: Pick<RunResult, "suite" | "runId">): string {
-  return join(outDir, run.suite, `${run.runId}.ctrf.json`)
+  return join(ctrfDir(outDir, run.suite), `${run.runId}.ctrf.json`)
 }
+
+/**
+ * Where {@link CtrfReporter} writes the runs of a suite.
+ *
+ * @example
+ * ctrfDir("results", "hello") // "results/hello"
+ */
+export const ctrfDir = (outDir: string, suite: string): string => join(outDir, suite)
 
 const num = z.number()
 const optionalNum = num.optional()
+const quotaLimitSchema = z.looseObject({ window: z.string().optional(), resetsAt: z.string().optional() })
 /** The fields the reports print, with their types: a hand-edited file cannot slip markup into a numeric cell. */
 const ctrfSchema = z.looseObject({
   reportFormat: z.literal("CTRF"),
@@ -151,6 +199,9 @@ const ctrfSchema = z.looseObject({
             costUsd: optionalNum,
             model: z.string().optional(),
             turns: optionalNum,
+            quotaRejected: quotaLimitSchema.optional(),
+            quotaExhausted: quotaLimitSchema.optional(),
+            skipCause: z.enum(SKIP_CAUSES).optional(),
             judgeCalls: optionalNum,
             judgeCostUsd: optionalNum,
             judgeModel: z.string().optional(),
@@ -162,6 +213,12 @@ const ctrfSchema = z.looseObject({
     ),
     environment: z
       .looseObject({ reportName: z.string().optional(), commit: z.string().optional(), branchName: z.string().optional() })
+      .optional(),
+    extra: z
+      .looseObject({
+        suiteErrors: z.array(z.string()).optional(),
+        stopped: z.looseObject({ cause: z.enum(STOP_CAUSES), reason: z.string() }).optional(),
+      })
       .optional(),
   }),
 })
@@ -201,7 +258,9 @@ export interface CtrfReporterOptions extends CtrfOptions {
 }
 
 /**
- * Builds the CTRF document once per run, writes it to {@link ctrfPath}, then hands it to each sink.
+ * Writes the CTRF document of a run to {@link ctrfPath} as soon as the run starts, rewrites it as each trial ends, then
+ * a last time at the end of the run, which it hands to each sink. Each write replaces the file in one rename: a run
+ * killed at any point leaves a valid CTRF, its planned trials that did not end `skipped`, {@link NOT_RUN}.
  *
  * @example
  * new CtrfReporter({ outDir: "results", toolVersion, sinks: [markdownSummary] })
@@ -209,6 +268,12 @@ export interface CtrfReporterOptions extends CtrfOptions {
 export class CtrfReporter implements Reporter {
   readonly #options: CtrfReporterOptions
   readonly #written: string[] = []
+  #run: RunInfo | undefined
+  readonly #ended: TrialResult[] = []
+  /** The last write: writes run one after another, so an older document never replaces a newer one. */
+  #writing: Promise<unknown> = Promise.resolve()
+  /** A write of the run so far that has not started: the trials that end meanwhile join it instead of queuing their own. */
+  #pending: Promise<string> | undefined
 
   constructor(options: CtrfReporterOptions) {
     this.#options = options
@@ -224,11 +289,43 @@ export class CtrfReporter implements Reporter {
     return this.#written
   }
 
-  /** @example await reporter.onRunEnd(run) // writes results/hello/<runId>.ctrf.json */
+  /** @example await reporter.onRunStart(info) // writes results/hello/<runId>.ctrf.json, every trial not run */
+  async onRunStart(run: RunInfo): Promise<void> {
+    this.#run = run
+    this.#ended.length = 0
+    await this.#writeSoFar()
+  }
+
+  /** @example await reporter.onTrialEnd(trial) // rewrites results/hello/<runId>.ctrf.json with this trial */
+  async onTrialEnd(trial: TrialResult): Promise<void> {
+    this.#ended.push(trial)
+    await this.#writeSoFar()
+  }
+
+  /** @example await reporter.onRunEnd(run) // writes results/hello/<runId>.ctrf.json, then the sinks' files */
   async onRunEnd(run: RunResult): Promise<void> {
     const report = toCtrf(run, this.#options)
-    const path = await writeTextFile(ctrfPath(this.#options.outDir, run), `${JSON.stringify(report, null, 2)}\n`)
+    const path = await this.#write(run, () => report)
     this.#written.splice(0, this.#written.length, path)
     for (const sink of this.#options.sinks ?? []) this.#written.push(await sink(report, path))
+  }
+
+  /** Nothing before `onRunStart`: without the planned trials, a document would leave the others out. */
+  async #writeSoFar(): Promise<void> {
+    const run = this.#run
+    if (!run) return
+    this.#pending ??= this.#write(run, () => {
+      this.#pending = undefined
+      return toCtrf(runSoFar(run, this.#ended), this.#options)
+    })
+    await this.#pending
+  }
+
+  /** Queues a write; `build` runs when its turn comes, so the document holds every trial ended by then. */
+  #write(run: Pick<RunInfo, "suite" | "runId">, build: () => CtrfReport): Promise<string> {
+    const path = ctrfPath(this.#options.outDir, run)
+    const written = this.#writing.then(() => writeTextFileAtomically(path, `${JSON.stringify(build(), null, 2)}\n`))
+    this.#writing = written.catch(() => undefined)
+    return written
   }
 }

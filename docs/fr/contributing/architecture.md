@@ -27,8 +27,9 @@ proctor/
 │   │   ├── mcp-stubs.ts     # contrôles des stubs MCP, règles du cas fusionnées dans les stubs de la variante (stubsFor)
 │   │   ├── trial-summary.ts # trialLabel, countByStatus
 │   │   ├── matrix.ts        # cas × variante × répétition, filtres
-│   │   ├── orchestrator.ts  # beforeAll/afterAll, -j (p-limit), reporters
+│   │   ├── orchestrator.ts  # beforeAll/afterAll, cas dans l'ordre, -j au sein d'un cas (p-limit), reporters
 │   │   ├── lifecycle.ts     # un essai : hooks, try/finally, fixtures LIFO, statut
+│   │   ├── run-breaker.ts   # quand une exécution ne démarre plus d'essai : quota, --quota-stop, --max-run-cost
 │   │   ├── errors.ts · timeout.ts · duration.ts · exit-code.ts
 │   ├── dsl/                 # builders fluents : suite, variante, cas, mcpStub
 │   ├── adapters/
@@ -56,11 +57,11 @@ proctor/
 │   ├── fixtures/{directory,git-repo}.ts
 │   ├── graders/             # regex, tool-calls, transcript, json-path, file-changed (+ workspace-files),
 │   │                        # tool-used, verdict-equals, answer-shape (+ yes-no-contract), limits, llm-judge (+ judge-protocol)
-│   ├── reporters/           # ctrf(-types), aggregates, markdown et html (sinks CTRF), console, files
+│   ├── reporters/           # ctrf(-types), aggregates, case-status, markdown et html (sinks CTRF), console, files
 │   ├── loaders/             # registry, eval-ts, legacy-json, legacy-verdicts (oui/non → verdict, forme, juge sur oui)
 │   ├── testing/             # FakeAgentAdapter, FakeSandbox, answerStub (export "@fluce/proctor/testing")
 │   ├── shared/              # utilitaires feuilles (fs, text, ids, arrays), importables par chaque couche
-│   └── cli/                 # main (commander), run, report, list, registry, host, interrupt (Ctrl-C)
+│   └── cli/                 # main (commander), run, estimate (coût d'après le dernier CTRF), report, list, registry, host, interrupt (Ctrl-C)
 ├── eslint/import-boundaries.js
 ├── scripts/fingerprint-claude-home.ts, rejudge.ts
 ├── examples/hello.eval.ts, mcp-stub.eval.ts  # couverts par test/cli.test.ts

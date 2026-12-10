@@ -1,9 +1,11 @@
 import { aggregatesOf, extraOf, type Ablation, type GroupAggregate } from "./aggregates.ts"
+import { caseCounts, caseStatusLabel, notCompared, runEndNote, runExtraOf, type CaseOutcome } from "./case-status.ts"
 import { duration, NONE, percent, points, score, signed, signedUsd, usd, usdMeanSd, type RenderOptions } from "./format.ts"
 import { siblingPath, type CtrfSink } from "./ctrf.ts"
 import type { CtrfReport, CtrfTest } from "./ctrf-types.ts"
 import { writeTextFile } from "./files.ts"
 import { unanticipatedCallNotes } from "./mcp-stub-calls.ts"
+import { quotaRejectedNotes } from "./quota-notes.ts"
 
 /**
  * Renders a CTRF document as a markdown summary. Reads only the CTRF, so it also works on archived reports.
@@ -17,8 +19,10 @@ export function renderMarkdown(report: CtrfReport, options: RenderOptions = {}):
   const sandbox = environment?.extra?.sandbox as { id?: string } | undefined
   const isolation = environment?.extra?.isolation as string | undefined
   const judge = environment?.extra?.judge as { id?: string; version?: string; model?: string } | undefined
-  const suiteErrors = (report.results.extra?.suiteErrors ?? []) as string[]
-  const { aggregates, ablation } = aggregatesOf(report, options.baseline)
+  const { suiteErrors = [] } = runExtraOf(report)
+  const { aggregates, ablation, cases } = aggregatesOf(report, options.baseline)
+  const apart = notCompared(cases)
+  const note = runEndNote(report)
   const provenance = [
     report.timestamp,
     environment?.commit && `commit \`${environment.commit}\``,
@@ -36,13 +40,17 @@ export function renderMarkdown(report: CtrfReport, options: RenderOptions = {}):
     "|---|---|---|---|---|---|",
     `| ${summary.tests} | ${summary.passed} | ${summary.failed} | ${summary.other} | ${summary.skipped} | ${duration(summary.stop - summary.start)} |`,
     "",
+    `Cases: ${caseCounts(cases)}.`,
+    "",
     "| Case | Variant | Trial | Status | Criteria | Cost | Duration | Message |",
     "|---|---|---|---|---|---|---|---|",
     ...tests.map(row),
     "",
     ...unanticipatedCallNotes(tests).map(({ trial, note }) => `**Unanticipated MCP calls:** ${trial}: ${note}\n`),
+    ...quotaRejectedNotes(tests).map(({ trial, note }) => `**Quota refused a request:** ${trial}: ${note}\n`),
     "## Aggregates",
     "",
+    ...(apart.length > 0 ? ["Complete cases only: every trial has a verdict.", ""] : []),
     "| Case | Variant | Passed | Criteria | Decoys | Principal | Score | Cost | Judge |",
     "|---|---|---|---|---|---|---|---|---|",
     ...aggregates.groups.map(groupRow),
@@ -56,6 +64,17 @@ export function renderMarkdown(report: CtrfReport, options: RenderOptions = {}):
           "| Case | Variant | Δ criteria | Δ score | Δ cost | Δ pass rate |",
           "|---|---|---|---|---|---|",
           ...ablation.map(ablationRow),
+          "",
+        ]
+      : []),
+    ...(apart.length > 0
+      ? [
+          "## Cases not compared",
+          "",
+          ...(note === undefined ? [] : [`${note}.`, ""]),
+          "| Case | Status | Verdicts | Reason |",
+          "|---|---|---|---|",
+          ...apart.map(caseRow),
           "",
         ]
       : []),
@@ -98,14 +117,12 @@ function groupRow(g: GroupAggregate): string {
 }
 
 function ablationRow(a: Ablation): string {
-  const cells = [
-    a.caseId,
-    a.variant,
-    points(a.criteria),
-    signed(a.score, 2),
-    signedUsd(a.costUsd),
-    a.passRate === undefined ? NONE : `${signed(a.passRate * 100, 0)} pts`,
-  ]
+  const cells = [a.caseId, a.variant, points(a.criteria), signed(a.score, 2), signedUsd(a.costUsd), points(a.passRate)]
+  return `| ${cells.map(escape).join(" | ")} |`
+}
+
+function caseRow(c: CaseOutcome): string {
+  const cells = [c.caseId, caseStatusLabel(c.status), `${c.verdicts}/${c.trials}`, c.reason ?? ""]
   return `| ${cells.map(escape).join(" | ")} |`
 }
 

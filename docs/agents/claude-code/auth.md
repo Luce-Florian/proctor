@@ -13,6 +13,8 @@ export CLAUDE_CODE_OAUTH_TOKEN=…   # claude setup-token
 - The credential goes through a single variable, added by the adapter: the sandbox env never contains the host's credentials.
 - Profile and variable go into `results.environment.extra.agent.details`, never the value.
 - A rejected credential prints `claude refused the credential CLAUDE_CODE_OAUTH_TOKEN (profile oauth): … Fix: run \`claude setup-token\`…`, not the CLI's `/login` advice.
+- A run that ends on the usage limit of the credential is never graded, whether the CLI flags it as an error or answers the limit's message (`num_turns: 0`): the trial is `other`, with `the agent's quota is exhausted (window five_hour, resets at …): …. Wait for the reset, or run with another credential.` A run that still answers after a window refused a request is flagged with `quotaRejected` in the CTRF. The first exhausted quota stops the run, see [stopping before the end](../../running/cli.md#stopping-before-the-end).
+- The adapter reads the utilization of every usage window from the stream's `rate_limit_event`s: `--quota-stop` uses it.
 
 ## Where the token could leak
 

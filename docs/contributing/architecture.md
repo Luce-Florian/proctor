@@ -27,8 +27,9 @@ proctor/
 │   │   ├── mcp-stubs.ts     # MCP stub checks, case rules merged into the variant stubs (stubsFor)
 │   │   ├── trial-summary.ts # trialLabel, countByStatus
 │   │   ├── matrix.ts        # case × variant × repetition, filters
-│   │   ├── orchestrator.ts  # beforeAll/afterAll, -j (p-limit), reporters
+│   │   ├── orchestrator.ts  # beforeAll/afterAll, cases in order, -j within a case (p-limit), reporters
 │   │   ├── lifecycle.ts     # one trial: hooks, try/finally, LIFO fixtures, status
+│   │   ├── run-breaker.ts   # when a run stops starting trials: quota, --quota-stop, --max-run-cost
 │   │   ├── errors.ts · timeout.ts · duration.ts · exit-code.ts
 │   ├── dsl/                 # fluent builders: suite, variant, case, mcpStub
 │   ├── adapters/
@@ -56,11 +57,11 @@ proctor/
 │   ├── fixtures/{directory,git-repo}.ts
 │   ├── graders/             # regex, tool-calls, transcript, json-path, file-changed (+ workspace-files),
 │   │                        # tool-used, verdict-equals, answer-shape (+ yes-no-contract), limits, llm-judge (+ judge-protocol)
-│   ├── reporters/           # ctrf(-types), aggregates, markdown and html (CTRF sinks), console, files
+│   ├── reporters/           # ctrf(-types), aggregates, case-status, markdown and html (CTRF sinks), console, files
 │   ├── loaders/             # registry, eval-ts, legacy-json, legacy-verdicts (oui/non → verdict, shape, judge on oui)
 │   ├── testing/             # FakeAgentAdapter, FakeSandbox, answerStub (export "@fluce/proctor/testing")
 │   ├── shared/              # leaf utilities (fs, text, ids, arrays), importable by every layer
-│   └── cli/                 # main (commander), run, report, list, registry, host, interrupt (Ctrl-C)
+│   └── cli/                 # main (commander), run, estimate (cost from the last CTRF), report, list, registry, host, interrupt (Ctrl-C)
 ├── eslint/import-boundaries.js
 ├── scripts/fingerprint-claude-home.ts, rejudge.ts
 ├── examples/hello.eval.ts, mcp-stub.eval.ts  # covered by test/cli.test.ts

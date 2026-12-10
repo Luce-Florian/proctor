@@ -1,9 +1,10 @@
-import { execFile } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
+import { once } from "node:events"
 import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
-import { beforeEach, describe, expect, it } from "vitest"
-import { InterruptedError } from "@fluce/proctor"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { InterruptedError, type CtrfTest } from "@fluce/proctor"
 import { main } from "../src/cli/main.ts"
 import { ctrfErrors } from "#test/ctrf-schema.ts"
 import { fixturePath, tempDir } from "#test/helpers.ts"
@@ -41,6 +42,13 @@ async function ctrfFile(suite: string) {
 }
 
 const readCtrf = async (suite: string) => JSON.parse(await readFile(await ctrfFile(suite), "utf8"))
+
+/** Rewrites a CTRF file as if every trial of its run had cost `costUsd`. */
+async function priceEveryTrial(file: string, costUsd: number) {
+  const report = JSON.parse(await readFile(file, "utf8"))
+  for (const test of report.results.tests) test.extra.costUsd = costUsd
+  await writeFile(file, JSON.stringify(report))
+}
 
 describe("proctor run", () => {
   it("runs examples/hello.eval.ts with --agent fake: exit 0, valid CTRF and <runId>.summary.md", async () => {
@@ -107,6 +115,20 @@ describe("proctor run", () => {
     expect(files.filter((f) => f.endsWith(".summary.md"))).toHaveLength(2)
   })
 
+  it("prints, before the first trial, the cost the last run of the suite predicts for the planned trials", async () => {
+    const first = await cli("run", hello, "--agent", "fake", "--out", out)
+    const last = await ctrfFile("hello")
+    await priceEveryTrial(last, 0.5)
+
+    const { stdout } = await cli("run", hello, "--agent", "fake", "--out", out, "--repeat", "2")
+
+    expect(first.stdout).not.toContain("Estimated cost")
+    expect(stdout.split("\n").slice(0, 2)).toEqual([
+      `Estimated cost: $2.00 for 4 trials, from the last run of the suite (${last})`,
+      "Running hello: 4 trials (agent fake 0.0.0, sandbox fake, isolation none)",
+    ])
+  })
+
   it("--repeat 3 -j 2 writes 3 trials per variant in matrix order", async () => {
     const { code } = await cli("run", hello, "--agent", "fake", "--out", out, "--repeat", "3", "-j", "2")
 
@@ -159,7 +181,7 @@ describe("proctor run", () => {
     expect(report.results.tests[0].message).toMatch(/is not a directory/)
   })
 
-  it("an interrupted run exits 2 and still writes the report, every trial other", async () => {
+  it("an interrupted run exits 2 and still writes the report, every trial not started skipped", async () => {
     const interrupt = new AbortController()
     interrupt.abort(new InterruptedError("SIGINT"))
 
@@ -167,10 +189,12 @@ describe("proctor run", () => {
 
     expect(code).toBe(2)
     const report = await readCtrf("hello")
-    expect(report.results.tests.map((t: { status: string; message: string }) => [t.status, t.message])).toEqual([
-      ["other", "interrupted by SIGINT: cleanups ran, the remaining trials were not started"],
-      ["other", "interrupted by SIGINT: cleanups ran, the remaining trials were not started"],
+    const interrupted = "interrupted by SIGINT: cleanups ran, the remaining trials were not started"
+    expect(report.results.tests.map((t: CtrfTest) => [t.status, t.message, t.extra?.skipCause])).toEqual([
+      ["skipped", interrupted, "interrupted"],
+      ["skipped", interrupted, "interrupted"],
     ])
+    expect(report.results.extra.stopped).toEqual({ cause: "interrupted", reason: interrupted })
   })
 
   it.each([
@@ -190,6 +214,11 @@ describe("proctor run", () => {
     [["run", fixture("no-default.eval.ts"), "--agent", "fake"], 'has no default export: add `export default suite("name")'],
     [["run", "suite.yaml", "--agent", "fake"], "Cannot load"],
     [["run", hello, "--agent", "fake", "--repeat", "0"], "--repeat must be a positive integer"],
+    [
+      ["run", hello, "--agent", "fake", "--quota-stop", "90"],
+      "--quota-stop must be a share of the window, above 0 and at most 1 (0.9 for 90%)",
+    ],
+    [["run", hello, "--agent", "fake", "--max-run-cost", "-5"], "--max-run-cost must be a positive amount of US dollars"],
   ])("exits 2 with an actionable message for %j", async (argv, message) => {
     const { code, stderr } = await cli(...argv, "--out", out)
 
@@ -293,6 +322,39 @@ describe("proctor list", () => {
 
     expect(stdout).toContain("variants: with-pgsql, without-server\n  with-pgsql  mcp stubs: pgsql (1 tool)\n")
   })
+})
+
+describe("a run killed before its end", () => {
+  it("leaves a valid CTRF, the trials that ended and the others skipped, not run, that proctor report reads", async () => {
+    const run = spawn(process.execPath, [join(root, "bin/proctor.js"), "run", fixture("stuck.eval.ts"), "--agent", "fake", "--out", out], {
+      cwd: root,
+      stdio: "ignore",
+    })
+    try {
+      // The first case has ended, the second waits in its beforeEach: kill -9, no handler runs.
+      await vi.waitFor(async () => expect((await readCtrf("stuck")).results.tests[0].status).toBe("passed"), {
+        timeout: 20_000,
+        interval: 100,
+      })
+    } finally {
+      run.kill("SIGKILL")
+    }
+    await once(run, "exit")
+
+    const report = await readCtrf("stuck")
+    expect(ctrfErrors(report)).toEqual([])
+    expect(report.results.tests.map((t: CtrfTest) => [t.name, t.status, t.message, t.extra?.skipCause])).toEqual([
+      ["ends [baseline] #1", "passed", undefined, undefined],
+      ["waits [baseline] #1", "skipped", "not run", "not-run"],
+    ])
+    const target = join(out, "killed.md")
+    const { code } = await cli("report", await ctrfFile("stuck"), "--output", target)
+    expect(code).toBe(0)
+    const summary = await readFile(target, "utf8")
+    expect(summary).toContain("Cases: 1 complete, 1 not run.")
+    expect(summary).toContain("The run did not end: 1 trial(s) not run.\n\n| Case | Status | Verdicts | Reason |")
+    expect(summary).toContain("| waits | not run | 0/1 | not run |")
+  }, 30_000)
 })
 
 describe("bin/proctor.js", () => {

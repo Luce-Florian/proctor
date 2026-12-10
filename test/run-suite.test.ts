@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises"
 import { describe, expect, it } from "vitest"
 import {
   exitCodeFor,
@@ -68,7 +69,34 @@ describe("runSuite", () => {
     expect(sandbox.live).toBe(0)
   })
 
-  it("on interrupt, stops the running trial, cleans it up, starts no other, and still runs afterAll", async () => {
+  it("with -j 4, starts no trial of the next case before every trial of the current case has ended", async () => {
+    const twoCases = suite("barrier")
+      .variant("v", (v) => v.prompt((c) => c.id))
+      .case("first", (c) => c.expect(regex("any", /./)))
+      .case("second", (c) => c.expect(regex("any", /./)))
+      .toDefinition()
+    // A trial of the first case ends once a trial of the second case has started, or after 50 ms: without the barrier,
+    // the second case takes the free slot and starts first, whatever the machine load.
+    let secondStarted = () => {}
+    const second = new Promise<void>((resolve) => (secondStarted = resolve))
+    const events: string[] = []
+    const agent = new FakeAgentAdapter({
+      reply: async (input) => {
+        events.push(`start ${input.prompt}`)
+        if (input.prompt === "second") secondStarted()
+        else await Promise.race([second, sleep(50)])
+        events.push(`end ${input.prompt}`)
+        return "ok"
+      },
+    })
+
+    await runSuite(twoCases, { agent, sandbox: new FakeSandbox(), repeat: 3, concurrency: 4 })
+
+    expect(events.filter((e) => e === "end first")).toHaveLength(3)
+    expect(events.indexOf("start second")).toBeGreaterThan(events.lastIndexOf("end first"))
+  })
+
+  it("on interrupt, stops the running trial, cleans it up, skips the others, and still runs afterAll", async () => {
     const interrupt = new AbortController()
     const agent = new FakeAgentAdapter({ delayMs: 60_000 })
     const sandbox = new FakeSandbox()
@@ -85,10 +113,12 @@ describe("runSuite", () => {
     const run = await runSuite(withHooks, { agent, sandbox, signal: interrupt.signal })
 
     expect(Date.now() - started).toBeLessThan(5_000)
-    expect(run.trials.map((t) => [t.status, t.message])).toEqual([
-      ["other", "agent run failed: interrupted by SIGINT: cleanups ran, the remaining trials were not started"],
-      ["other", "interrupted by SIGINT: cleanups ran, the remaining trials were not started"],
+    const interrupted = "interrupted by SIGINT: cleanups ran, the remaining trials were not started"
+    expect(run.trials.map((t) => [t.status, t.message, t.skipCause])).toEqual([
+      ["other", `agent run failed: ${interrupted}`, undefined],
+      ["skipped", interrupted, "interrupted"],
     ])
+    expect(run.stopped).toEqual({ cause: "interrupted", reason: interrupted })
     expect(agent.calls).toHaveLength(1)
     expect(agent.calls[0]?.signal.aborted).toBe(true)
     expect(sandbox.live).toBe(0)
@@ -126,7 +156,7 @@ describe("runSuite", () => {
   it("notifies reporters and records the environment", async () => {
     const calls: string[] = []
     const reporter: Reporter = {
-      onRunStart: (info) => void calls.push(`start:${info.plannedTrials}`),
+      onRunStart: (info) => void calls.push(`start:${info.planned.length}`),
       onTrialEnd: () => void calls.push("trial"),
       onRunEnd: (run) => void calls.push(`end:${run.trials.length}`),
     }

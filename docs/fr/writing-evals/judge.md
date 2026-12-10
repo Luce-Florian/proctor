@@ -23,7 +23,9 @@ export default suite("review")
 ```mermaid
 flowchart TD
     W{"garde .when()<br/>sur l'exécution ?"} -->|fermée| NA["passed, aucun critère<br/>aucun appel"]
-    W -->|"ouverte, ou sans garde"| J["exécution du juge<br/>espace de travail neuf<br/>readonly<br/>sans plugin ni MCP"]
+    W -->|"ouverte, ou sans garde"| E{"réponse vide<br/>ou blanche ?"}
+    E -->|oui| EO["GradeError<br/>essai other, aucun appel"]
+    E -->|non| J["exécution du juge<br/>espace de travail neuf<br/>readonly<br/>sans plugin ni MCP"]
     J -->|"lève : timeout, crash"| O["GradeError<br/>essai other, coût conservé"]
     J --> V{"JSON valide,<br/>chaque id une fois ?"}
     V -->|"non, tentative 1 ou 2"| R["prompt de relance<br/>+ le problème"] --> J
@@ -70,6 +72,7 @@ Answer ONLY with {"score": <1-5>, "criteria": [{"id": "…", "met": true, "why":
 | Réponse | `{"score": 1-5, "criteria": [{"id", "met", "why"}]}` validée par zod, chaque id exactement une fois, aucun id inconnu ; balises de code et texte autour tolérés | un id inventé ou oublié déclenche une relance, au lieu d'une mauvaise correspondance |
 | Correspondance | par `id` | l'ordre de la réponse n'importe pas ; les leurres sont comptés par id |
 | Score | celui du juge, borné par les règles de son prompt : ≤ 4 si un critère est manqué, ≤ 2 si le principal est manqué. Tous les critères principaux et `.minScore(1)` : le juge réussit si et seulement si tous sont atteints, quel que soit le score | un 5 avec 3 critères manqués a été vu en conditions réelles |
+| Réponse vide | une réponse vide ou faite d'espaces lève une `GradeError` après la garde, avant tout appel : l'essai est `other` | un juge interrogé sur rien manque chaque critère qui attend un constat, et coûte un appel ; une réponse qui doit être vide se vérifie par un grader déterministe |
 | Relances | 1 tentative + 2 relances, voir le diagramme ; réponses brutes dans la `trace` de l'essai | une réponse illisible est une erreur d'infra, pas un échec de l'eval |
 | Coût | `judgeUsage` du `GradeResult` : appels (relances comprises), coût, tokens, modèle, transcripts ; `tests[].extra.judge*` et `aggregates.judge` dans le CTRF | tenu à part du `costUsd` de l'agent |
 | `limits()` et le juge | le juge n'est **pas** compté dans `maxCostUsd` | la limite s'applique à ce qui est mesuré ; un budget prévu à l'échelle de la campagne (`--max-cost-usd`) comptera les deux |

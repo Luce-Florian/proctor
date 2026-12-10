@@ -1,4 +1,4 @@
-import { AgentRunError } from "../ports/agent.ts"
+import { AgentRunError, QuotaExhaustedError, type QuotaLimit } from "../ports/agent.ts"
 import { GradeError, type JudgeUsage } from "../ports/grader.ts"
 
 /**
@@ -57,6 +57,14 @@ function findCause<T extends Error>(error: unknown, type: abstract new (...args:
  * transcriptPathOf(new Error("agent run failed", { cause: new AgentRunError(e, "t.jsonl") })) // "t.jsonl"
  */
 export const transcriptPathOf = (error: unknown): string | undefined => findCause(error, AgentRunError)?.transcriptPath
+
+/**
+ * The usage limit an agent (under test or judge) hit, found along the `cause` chain of the error.
+ *
+ * @example
+ * quotaExhaustedOf(new Error("agent run failed", { cause: new QuotaExhaustedError({ window: "five_hour" }, "…") })) // { window: "five_hour" }
+ */
+export const quotaExhaustedOf = (error: unknown): QuotaLimit | undefined => findCause(error, QuotaExhaustedError)?.limit
 
 /**
  * The trace a grader attached to its error (e.g. the judge's raw answers), found along the `cause` chain.
