@@ -83,7 +83,7 @@
     "pre-commit": "npm run check:static"
   },
   "dependencies": {
-    "@anthropic-ai/sandbox-runtime": "^0.0.83",
+    "@anthropic-ai/sandbox-runtime": "^0.0.84",
     "commander": "^15.0.0",
     "p-limit": "^7.3.3",
     "tsx": "^4.23.15",
